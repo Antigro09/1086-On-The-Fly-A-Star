@@ -2,10 +2,13 @@ package pathplanning.backend;
 
 import java.util.*;
 import java.util.function.LongSupplier;
+import java.util.function.IntConsumer;
 import org.frcworldstate.core.Geometry.*;
 import org.frcworldstate.core.PlannerBackend;
 import pathplanning.geometric.Geometry;
 import pathplanning.geometric.GeometricSolver;
+import pathplanning.motion.SwerveModel;
+import pathplanning.motion.SwerveTrajectory;
 
 /** Implements the pinned frc-planner/1 SPI. World-State has no dependency on this library.
  * No WPILib, NetworkTables, PathPlanner, drivetrain or objective-selection dependency. */
@@ -27,8 +30,12 @@ public final class AStarPlannerBackend implements PlannerBackend {
     /** Caller supplies the robot timestamp domain explicitly; never equate it to System.nanoTime. */
     public AStarPlannerBackend(LongSupplier robotTimeUs) { this(Options.conservativeDefault(),System::nanoTime,robotTimeUs); }
     public AStarPlannerBackend(Options options,LongSupplier nanoTime,LongSupplier robotTimeUs) {
+        this(options,nanoTime,robotTimeUs,null);
+    }
+    /** The optional observer receives row-major grid indices, never robot commands. */
+    public AStarPlannerBackend(Options options,LongSupplier nanoTime,LongSupplier robotTimeUs,IntConsumer observer) {
         this.options=Objects.requireNonNull(options);this.nanoTime=Objects.requireNonNull(nanoTime);
-        this.robotTimeUs=Objects.requireNonNull(robotTimeUs);this.solver=new GeometricSolver(nanoTime);
+        this.robotTimeUs=Objects.requireNonNull(robotTimeUs);this.solver=new GeometricSolver(nanoTime,observer);
     }
     @Override public Result plan(Request request) {
         Objects.requireNonNull(request,"request"); long began=nanoTime.getAsLong();
@@ -68,6 +75,37 @@ public final class AStarPlannerBackend implements PlannerBackend {
           catch(Expired e) { return failure(request,Status.TIMEOUT,began,"Monotonic adapter budget exhausted"); }
           catch(IllegalArgumentException e) { return failure(request,Status.INVALID_INPUT,began,e.getMessage()); }
     }
+    /** Optional motion pass for a successful seed in a zero-origin local or field frame.
+     * Use exactly the same raw envelopes and inflation as the geometric search.
+     * This keeps the public geometric SPI unchanged. The caller owns the clock/epoch
+     * and must recheck expiry, identity and current obstacles before following. */
+    public static SwerveTrajectory timeRoute(Request request,List<Pose2> points,Options options,
+                                             SwerveModel model,boolean fast) {
+        var candidate=prepareRoute(request,points,options,model,fast);
+        return candidate==null?null:candidate.finish();
+    }
+    /** Cost the exact schedule first. Only the selected route needs an executable sample list. */
+    public static SwerveTrajectory.Candidate prepareRoute(Request request,List<Pose2> points,Options options,
+                                                         SwerveModel model,boolean fast) {
+        if (request.bounds().minXM()!=0 || request.bounds().minYM()!=0 || points.isEmpty())
+            throw new IllegalArgumentException("Expected zero-origin field and a seed");
+        var adapter=new AStarPlannerBackend(options,System::nanoTime,request::issuedUs);
+        try {
+            var input=adapter.convert(request,request.budget().limitNanos());
+            List<Geometry.Pose> seed=new ArrayList<>(points.size());
+            for (var p:points) {
+                adapter.poll(request);
+                seed.add(toLocal(p,request.bounds()));
+            }
+            var velocity=request.startVelocity();
+            return SwerveTrajectory.prepare(seed,input.map(),input.footprint().enclosingRadius(),
+                    velocity.linearMps().x(),velocity.linearMps().y(),velocity.angularRadPerSec(),
+                    model,fast,()->Thread.currentThread().isInterrupted() || request.cancellation().cancelled()
+                        || request.budget().expired(System.nanoTime()));
+        } catch (Cancelled | Expired discarded) {
+            return null;
+        }
+    }
     private Geometry.Input convert(Request request,long remaining) {
         Bounds b=request.bounds(); double width=b.maxXM()-b.minXM(),height=b.maxYM()-b.minYM();
         if(!Double.isFinite(width)||!Double.isFinite(height)||width>1000||height>1000) throw new IllegalArgumentException("Excessive field bounds");
@@ -89,8 +127,7 @@ public final class AStarPlannerBackend implements PlannerBackend {
             envelopes.add(new Geometry.Envelope(obstacle.id(),new Geometry.Rectangle(x-radius,y-radius,x+radius,y+radius),-1));
         }
         poll(request);
-        Geometry.MapSnapshot map=new Geometry.MapSnapshot(width,height,options.gridResolutionM(),(int)columns,(int)rows,
-            new boolean[(int)(columns*rows)],envelopes);
+        Geometry.MapSnapshot map=Geometry.MapSnapshot.emptyGrid(width,height,options.gridResolutionM(),(int)columns,(int)rows,envelopes);
         Constraints c=request.constraints(); Goal g=request.goal();
         return new Geometry.Input(toLocal(request.startPose(),b),toLocal(g.pose(),b),
             new Geometry.Footprint(request.footprint().lengthM(),request.footprint().widthM(),options.clearanceM()),

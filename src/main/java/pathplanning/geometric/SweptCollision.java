@@ -26,9 +26,17 @@ public final class SweptCollision {
                 }
             }
         }
-        for (Envelope envelope : map.dynamic()) {
-            poll.run();
-            if (intersects(a, b, envelope.bounds(), radius)) return false;
+        // Reject wholly disjoint boxes before doing exact segment tests. Round
+        // outward with an extra guard so tangencies always reach the narrow phase.
+        double pad=radius+1e-10;
+        double left=Math.min(a.x(),b.x())-pad, right=Math.max(a.x(),b.x())+pad;
+        double bottom=Math.min(a.y(),b.y())-pad, top=Math.max(a.y(),b.y())+pad;
+        var dynamic=map.dynamic();
+        for (int index=0;index<dynamic.size();index++) {
+            if ((index&15)==0) poll.run();
+            Rectangle r=dynamic.get(index).bounds();
+            if (left>r.maxX() || bottom>r.maxY() || right<r.minX() || top<r.minY()) continue;
+            if (intersects(a,b,r,radius)) return false;
         }
         return true;
     }

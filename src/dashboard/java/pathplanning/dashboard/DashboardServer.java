@@ -28,6 +28,8 @@ public final class DashboardServer implements AutoCloseable {
     private static final int SMALL_BODY = 64 * 1024, REPLAY_BODY = 256 * 1024;
     private final HttpServer server;
     private final DashboardModel model;
+    private final StudioPlanner studio = new StudioPlanner();
+    private final StudioFeed robot = new StudioFeed(System::nanoTime);
     private final ThreadPoolExecutor httpWorkers;
     private final CountDownLatch stopped = new CountDownLatch(1);
     private final int port;
@@ -63,8 +65,32 @@ public final class DashboardServer implements AutoCloseable {
         try {
             validateHost(exchange);
             String method = exchange.getRequestMethod(), path = exchange.getRequestURI().getPath();
-            if ("POST".equals(method)) validateMutation(exchange, path.equals("/api/live/ingest"));
+            if ("POST".equals(method)) validateMutation(exchange, path.equals("/api/live/ingest") || path.equals("/api/studio/ingest"));
             switch (path) {
+                case "/studio", "/studio/" -> { requireMethod(method,"GET"); resource(exchange,"studio.html","text/html; charset=utf-8"); }
+                case "/studio.css" -> { requireMethod(method,"GET"); resource(exchange,"studio.css","text/css; charset=utf-8"); }
+                case "/2026-field.png" -> { requireMethod(method,"GET"); resource(exchange,"2026-field.png","image/png"); }
+                case "/2026-field.json" -> { requireMethod(method,"GET"); resource(exchange,"2026-field.json","application/json"); }
+                case "/field-license.txt" -> { requireMethod(method,"GET"); resource(exchange,"field-license.txt","text/plain; charset=utf-8"); }
+                case "/studio-chart.js", "/studio-files.js", "/studio-field.js", "/studio-timing.js" -> {
+                    requireMethod(method,"GET"); resource(exchange,path.substring(1),"text/javascript; charset=utf-8");
+                }
+                case "/studio.js" -> { requireMethod(method,"GET"); resource(exchange,"studio.js","text/javascript; charset=utf-8"); }
+                case "/practice.csv" -> { requireMethod(method,"GET"); resource(exchange,"practice.csv","text/csv; charset=utf-8"); }
+                case "/api/studio/info" -> { requireMethod(method,"GET"); json(exchange,200,studio.info()); }
+                case "/api/studio/solve" -> { requireMethod(method,"POST"); json(exchange,200,studio.solve(body(exchange,SMALL_BODY))); }
+                case "/api/studio/decode" -> {
+                    requireMethod(method,"POST");
+                    var output = object();
+                    var frames = output.putArray("frames");
+                    for (JsonNode frame : list(body(exchange,SMALL_BODY),"packets",16)) {
+                        if (!frame.isTextual() || frame.textValue().length()>2750) throw bad("Invalid recording");
+                        frames.add(StudioFeed.decode(frame.textValue()));
+                    }
+                    json(exchange,200,output);
+                }
+                case "/api/studio/robot" -> { requireMethod(method,"GET"); json(exchange,200,robot.get()); }
+                case "/api/studio/ingest" -> { requireMethod(method,"POST"); json(exchange,200,robot.ingest(body(exchange,4096))); }
                 case "/api/state" -> {
                     requireMethod(method, "GET"); Map<String,String> query = query(exchange);
                     String mode = query.getOrDefault("mode", "sandbox");
@@ -170,6 +196,8 @@ public final class DashboardServer implements AutoCloseable {
 
     private static void headers(HttpExchange exchange, String contentType) {
         exchange.getResponseHeaders().set("Content-Type", contentType);
+        // drainAmount=0 retires sockets without consuming unsolicited bytes. Tell clients.
+        exchange.getResponseHeaders().set("Connection","close");
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
@@ -177,7 +205,8 @@ public final class DashboardServer implements AutoCloseable {
     }
     private static void json(HttpExchange exchange, int status, ObjectNode value) throws IOException {
         byte[] bytes = MAPPER.writeValueAsBytes(wire(value));
-        if (bytes.length > 512 * 1024) { status = 500; bytes = MAPPER.writeValueAsBytes(error("RESPONSE_LIMIT", "Response exceeds bounded display capacity")); }
+        int limit = exchange.getRequestURI().getPath().equals("/api/studio/solve") ? 2*1024*1024 : 512*1024;
+        if (bytes.length > limit) { status = 500; bytes = MAPPER.writeValueAsBytes(error("RESPONSE_LIMIT", "Response exceeds bounded display capacity")); }
         headers(exchange, "application/json; charset=utf-8"); exchange.sendResponseHeaders(status, bytes.length); exchange.getResponseBody().write(bytes);
     }
     private static void resource(HttpExchange exchange, String name, String contentType) throws IOException {
@@ -201,7 +230,8 @@ public final class DashboardServer implements AutoCloseable {
         }
         DashboardServer app = new DashboardServer(port);
         Runtime.getRuntime().addShutdownHook(new Thread(app::close, "dashboard-shutdown"));
-        app.start(); System.out.println("Synthetic planner dashboard http://127.0.0.1:" + port + " — no robot connection; real feed not implemented");
+        app.studio.warmUp();
+        app.start(); System.out.println("A* Studio http://127.0.0.1:" + port + "/studio — loopback, display only");
         app.stopped.await();
     }
     private static final class HttpFailure extends RuntimeException {

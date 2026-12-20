@@ -169,6 +169,11 @@ final class DashboardModel implements AutoCloseable {
                 .put("planned_start_us",proposal.plannedStartUs())
                 .put("validated_prefix_s",proposal.validatedPrefixSec())
                 .put("candidate_count",proposal.candidateCount()).put("detail",profile.detail()+"; "+curve.detail());
+        encodeCurve(motion,curve,profile);
+        return motion;
+    }
+
+    static void encodeCurve(ObjectNode motion,MotionPath.Curve curve,MotionPath.Profile profile) {
         ArrayNode segments=array(); double startDistance=0;
         for (int index=0;index<curve.segments().size();index++) {
             MotionPath.Bezier b=curve.segments().get(index); double endDistance=startDistance;
@@ -192,7 +197,7 @@ final class DashboardModel implements AutoCloseable {
                     .put("total_acceleration_mps2",Math.hypot(p.accelerationMps2(),curvature*p.speedMps()*p.speedMps()))
                     .put("vx_mps",p.vxMps()).put("vy_mps",p.vyMps()).put("omega_radps",p.omegaRadPerSec()));
         }
-        motion.set("samples",samples);return motion;
+        motion.set("samples",samples);
     }
     private static ObjectNode point(pathplanning.geometric.Geometry.Pose p) { return object().put("x_m",p.x()).put("y_m",p.y()); }
 

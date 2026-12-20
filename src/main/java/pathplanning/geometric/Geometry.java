@@ -27,12 +27,25 @@ public final class Geometry {
         private final int columns, rows;
         private final boolean[] occupied;
         private final boolean hasStaticOccupancy;
+        private final int occupancySize;
+        /** The world-state adapter has no static grid cells. Avoid allocating and
+         * cloning an all-false bitmap twice on every motion request. */
+        public static MapSnapshot emptyGrid(double width,double height,double cellSize,int columns,
+                                            int rows,List<Envelope> dynamic) {
+            return new MapSnapshot(width,height,cellSize,columns,rows,dynamic);
+        }
+        private MapSnapshot(double width,double height,double cellSize,int columns,int rows,List<Envelope> dynamic) {
+            this.width=width; this.height=height; this.cellSize=cellSize;
+            this.columns=columns; this.rows=rows; this.dynamic=List.copyOf(dynamic);
+            this.occupied=null; this.hasStaticOccupancy=false; this.occupancySize=Math.multiplyExact(columns,rows);
+        }
         private final List<Envelope> dynamic;
         public MapSnapshot(double width, double height, double cellSize, int columns, int rows,
                            boolean[] occupied, List<Envelope> dynamic) {
             this.width = width; this.height = height; this.cellSize = cellSize;
             this.columns = columns; this.rows = rows;
             this.occupied = occupied == null ? null : occupied.clone();
+            this.occupancySize = occupied == null ? -1 : occupied.length;
             boolean any = false;
             if (this.occupied != null) for (boolean cell : this.occupied) if (cell) { any = true; break; }
             this.hasStaticOccupancy = any;
@@ -44,10 +57,10 @@ public final class Geometry {
         public int columns() { return columns; }
         public int rows() { return rows; }
         public List<Envelope> dynamic() { return dynamic; }
-        public int occupancySize() { return occupied == null ? -1 : occupied.length; }
+        public int occupancySize() { return occupancySize; }
         /** Cached from the owned immutable copy; dynamic envelopes remain independent. */
         public boolean hasStaticOccupancy() { return hasStaticOccupancy; }
-        public boolean occupied(int x, int y) { return occupied[y * columns + x]; }
+        public boolean occupied(int x, int y) { return occupied!=null && occupied[y * columns + x]; }
     }
     public record Input(Pose start, Pose goal, Footprint footprint, Constraints constraints,
                         MapSnapshot map, Budget budget, boolean simplify) {}

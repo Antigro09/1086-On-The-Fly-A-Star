@@ -15,6 +15,7 @@ public final class DashboardHttpSuite {
     private static int passed;
     private DashboardHttpSuite() {}
     public static void main(String[] args) throws Exception {
+        StudioSuite.run();
         int port = args.length == 0 ? 18086 : Integer.parseInt(args[0]);
         try (DashboardServer server = new DashboardServer(port)) {
             server.start(); HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
@@ -22,6 +23,11 @@ public final class DashboardHttpSuite {
             check(send(client, request(base+"/api/state?mode=live", null)).statusCode() == 200, "loopback state");
             check(send(client, request(base+"/api/sandbox/plan", "{}").header("Origin", "https://foreign.example")).statusCode() == 403, "foreign Origin");
             check(send(client, request(base+"/api/sandbox/plan", "{}").header("Sec-Fetch-Site", "same-site")).statusCode() == 403, "same-site mutation");
+            check(send(client,request(base+"/studio",null)).statusCode()==200,"Studio HTML");
+            check(send(client,request(base+"/api/studio/info",null)).statusCode()==200,"Studio info");
+            check(send(client,request(base+"/api/studio/ingest","{}").header("Origin",base)).statusCode()==403,"no robot ingest from browser");
+            check(send(client,request(base+"/api/studio/solve","{}")).statusCode()==400,"empty scene rejected");
+            check(send(client,request(base+"/api/studio/robot",null)).body().contains("false"),"no synthetic robot default");
             String frame = MAPPER.writeValueAsString(wire(SyntheticMockProducer.sample("http", 1, 0, 1_000_000, 1, .5)));
             check(send(client, request(base+"/api/live/ingest", frame).header("Origin", base)).statusCode() == 403, "browser live ingest");
             check(send(client, request(base+"/api/live/ingest", frame).header("Sec-Fetch-Mode", "cors")).statusCode() == 403, "fetch live ingest");

@@ -8,3 +8,4 @@ out/
 # Keep generated measurements, browser observations and capture manifests local.
 docs/evidence/mac-benchmark/
 docs/evidence/dashboard/
+__pycache__/

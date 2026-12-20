@@ -2,13 +2,21 @@ package pathplanning.geometric;
 
 import java.util.*;
 import java.util.function.LongSupplier;
+import java.util.function.IntConsumer;
 import pathplanning.geometric.Geometry.*;
 
 /** Bounded holonomic A*: geometric proposals only, with no following or task completion authority. */
 public final class GeometricSolver {
     private final LongSupplier nanoTime;
     public GeometricSolver() { this(System::nanoTime); }
-    public GeometricSolver(LongSupplier nanoTime) { this.nanoTime = Objects.requireNonNull(nanoTime); }
+    private final IntConsumer expandedCell;
+    public GeometricSolver(LongSupplier nanoTime) { this(nanoTime, null); }
+
+    /** Optional desktop trace, in actual expansion order. No trace allocation by default. */
+    public GeometricSolver(LongSupplier nanoTime, IntConsumer expandedCell) {
+        this.nanoTime = Objects.requireNonNull(nanoTime);
+        this.expandedCell = expandedCell;
+    }
     public Output plan(Input input, Cancellation cancellation) {
         long began=nanoTime.getAsLong();
         Run run=new Run(began,input,cancellation == null ? () -> false : cancellation);
@@ -56,43 +64,133 @@ public final class GeometricSolver {
     private List<Pose> search(Run run,double radius) {
         Input i=run.input; MapSnapshot map=i.map(); Pose start=i.start(),goal=i.goal();
         if (SweptCollision.safe(map,start,goal,radius,run::poll)) return endpointPath(start,goal);
-        int count=map.occupancySize(); double[] distance=new double[count]; Arrays.fill(distance,Double.POSITIVE_INFINITY);
-        int[] parent=new int[count]; Arrays.fill(parent,-1); boolean[] closed=new boolean[count];
-        PriorityQueue<Node> queue=new PriorityQueue<>(Comparator.comparingDouble(Node::score).thenComparingInt(Node::index));
+        int count=map.occupancySize();
+        Workspace work=WORK.get();
+        if (work==null || work.busy || work.slot.length<count) {
+            Workspace next=new Workspace(count);
+            // Retain only small field-sized arrays, and never alias nested observers.
+            if (count<=40_000 && (work==null || !work.busy)) WORK.set(next);
+            work=next;
+        }
+        work.busy=true;
+        try {
+            work.begin(map);
+            return explore(work,run,radius,start,goal,map);
+        } finally {
+            work.busy=false;
+        }
+    }
+    private List<Pose> explore(Workspace w,Run run,double radius,Pose start,Pose goal,MapSnapshot map) {
+        final int columns=map.columns(),rows=map.rows();
+        final Runnable pulse=run::pulse;
         int sx=(int)Math.floor(start.x()/map.cellSize()),sy=(int)Math.floor(start.y()/map.cellSize());
-        for(int y=Math.max(0,sy-1);y<=Math.min(map.rows()-1,sy+1);y++) for(int x=Math.max(0,sx-1);x<=Math.min(map.columns()-1,sx+1);x++) {
-            Pose p=center(map,x,y,start.headingRadians());
-            if(SweptCollision.safe(map,start,p,radius,run::poll)) {
-                int index=y*map.columns()+x; distance[index]=distance(start,p); enqueue(run,queue,new Node(index,distance[index],distance[index]+distance(p,goal)));
+        for(int y=Math.max(0,sy-1);y<=Math.min(rows-1,sy+1);y++) for(int x=Math.max(0,sx-1);x<=Math.min(columns-1,sx+1);x++) {
+            int index=y*columns+x;
+            Pose p=w.point(map,index,x,y);
+            if(SweptCollision.safe(map,start,p,radius,pulse)) {
+                double cost=distance(start,p);
+                w.offer(run,index,-1,cost,distance(p,goal));
             }
         }
-        while(!queue.isEmpty()) {
-            run.poll(); Node node=queue.remove(); int index=node.index();
-            if(closed[index] || node.cost()!=distance[index]) continue;
-            if(run.expanded>=i.budget().maxExpanded()) throw new Stopped(Status.RESOURCE_LIMIT,"Expansion budget exceeded");
-            closed[index]=true; run.expanded++;
-            int x=index%map.columns(),y=index/map.columns(); Pose p=center(map,x,y,start.headingRadians());
-            // Goal connection is checked at full footprint; goal tolerance never bypasses collision validation.
-            if(SweptCollision.safe(map,p,goal,radius,run::poll)) {
+        while(w.size>0) {
+            run.poll();
+            if(run.expanded>=run.input.budget().maxExpanded()) throw new Stopped(Status.RESOURCE_LIMIT,"Expansion budget exceeded");
+            int index=w.remove();
+            run.expanded++;
+            if (expandedCell != null) expandedCell.accept(index);
+            int x=index%columns,y=index/columns;
+            Pose p=w.point(map,index,x,y);
+            if(SweptCollision.safe(map,p,goal,radius,pulse)) {
                 List<Pose> reversed=new ArrayList<>(); int at=index;
-                while(at>=0) { run.poll(); reversed.add(center(map,at%map.columns(),at/map.columns(),start.headingRadians())); at=parent[at]; }
+                while(at>=0) { run.pulse(); reversed.add(center(map,at%columns,at/columns,start.headingRadians())); at=w.parent[at]; }
                 Collections.reverse(reversed); List<Pose> path=new ArrayList<>(); path.add(start); path.addAll(reversed);
                 appendGoal(path,goal); return path;
             }
             for(int dy=-1;dy<=1;dy++) for(int dx=-1;dx<=1;dx++) {
                 if(dx==0 && dy==0) continue; int nx=x+dx,ny=y+dy;
-                if(nx<0 || ny<0 || nx>=map.columns() || ny>=map.rows()) continue;
-                int next=ny*map.columns()+nx; if(closed[next] || map.occupied(nx,ny)) continue;
-                Pose q=center(map,nx,ny,start.headingRadians()); double candidate=distance[index]+distance(p,q);
-                if(candidate>=distance[next] || !SweptCollision.safe(map,p,q,radius,run::poll)) continue;
-                distance[next]=candidate; parent[next]=index;
-                enqueue(run,queue,new Node(next,candidate,candidate+distance(q,goal)));
+                if(nx<0 || ny<0 || nx>=columns || ny>=rows) continue;
+                int next=ny*columns+nx;
+                if(w.slot[next]<0 || map.occupied(nx,ny)) continue;
+                Pose q=w.point(map,next,nx,ny); double candidate=w.cost[index]+w.step(p,q,dx,dy,index,columns);
+                if((w.slot[next]>0 && candidate>=w.cost[next]) || !SweptCollision.safe(map,p,q,radius,pulse)) continue;
+                double h=w.slot[next]==0 || w.heuristic==null ? distance(q,goal) : w.heuristic[next];
+                w.offer(run,next,index,candidate,h);
             }
         }
         return null;
     }
-    private static void enqueue(Run run,PriorityQueue<Node> queue,Node node) {
-        if(queue.size()>=run.input.budget().maxQueueEntries()) throw new Stopped(Status.RESOURCE_LIMIT,"Queue budget exceeded"); queue.add(node);
+
+    // A 1-based indexed heap has one entry per open cell. No stale duplicate
+    // entries or boxed node objects. Only coordinates and diagonal lengths persist between
+    // solves. All occupancy, scores, parents and visited flags are request-local.
+    private static final ThreadLocal<Workspace> WORK=new ThreadLocal<>();
+    private static final class Workspace {
+        final int[] slot,parent,heap;
+        final double[] cost,score,heuristic,diagonal;
+        final Pose[] centers;
+        boolean busy;
+        double width,height,cell;
+        int size;
+        Workspace(int n) {
+            slot=new int[n]; parent=new int[n]; heap=new int[n+1];
+            cost=new double[n]; score=new double[n];
+            heuristic=n<=40_000?new double[n]:null;
+            centers=n<=40_000?new Pose[n]:null;
+            diagonal=centers==null?null:new double[n];
+        }
+        void begin(MapSnapshot m) {
+            size=0;Arrays.fill(slot,0,m.occupancySize(),0);
+            if(centers!=null && (width!=m.width() || height!=m.height() || cell!=m.cellSize())) {
+                Arrays.fill(centers,null);
+                Arrays.fill(diagonal,0);
+                width=m.width();height=m.height();cell=m.cellSize();
+            }
+        }
+        Pose point(MapSnapshot m,int index,int x,int y) {
+            if(centers==null) return center(m,x,y,0);
+            Pose p=centers[index];
+            if(p==null) centers[index]=p=center(m,x,y,0);
+            return p;
+        }
+        // Both diagonals of one cell rectangle have identical length. Cache
+        // hypot of the actual rounded centers, including clipped last cells.
+        double step(Pose p,Pose q,int dx,int dy,int index,int columns) {
+            if (dx==0) return Math.abs(p.y()-q.y());
+            if (dy==0) return Math.abs(p.x()-q.x());
+            if (diagonal==null) return distance(p,q);
+            int lowerLeft=index+(dx<0?-1:0)+(dy<0?-columns:0);
+            double d=diagonal[lowerLeft];
+            if(d==0) diagonal[lowerLeft]=d=distance(p,q);
+            return d;
+        }
+        boolean before(int a,int b) { return score[a]<score[b] || (score[a]==score[b] && a<b); }
+        void put(int i,int id) { heap[i]=id;slot[id]=i; }
+        void offer(Run run,int id,int previous,double g,double h) {
+            int i=slot[id];
+            if(i==0) {
+                if(size>=run.input.budget().maxQueueEntries()) throw new Stopped(Status.RESOURCE_LIMIT,"Queue budget exceeded");
+                i=++size;
+            }
+            cost[id]=g;score[id]=g+h;parent[id]=previous;
+            if(heuristic!=null)heuristic[id]=h;
+            while(i>1 && before(id,heap[i/2])) { put(i,heap[i/2]);i/=2; }
+            put(i,id);
+        }
+        int remove() {
+            int id=heap[1],last=heap[size--];
+            slot[id]=-1;
+            if(size>0) {
+                int i=1;
+                while(i*2<=size) {
+                    int child=i*2;
+                    if(child<size && before(heap[child+1],heap[child])) child++;
+                    if(before(last,heap[child])) break;
+                    put(i,heap[child]);i=child;
+                }
+                put(i,last);
+            }
+            return id;
+        }
     }
     private static Pose center(MapSnapshot map,int x,int y,double heading) {
         return new Pose(Math.min(map.width(),(x+0.5)*map.cellSize()),Math.min(map.height(),(y+0.5)*map.cellSize()),heading);
@@ -126,7 +224,6 @@ public final class GeometricSolver {
         }
         return List.copyOf(output);
     }
-    private record Node(int index,double cost,double score) {}
     private static final class Stopped extends RuntimeException {
         private static final long serialVersionUID = 1L;
         final Status status; Stopped(Status status,String message) { super(message,null,false,false); this.status=status; }
@@ -135,6 +232,8 @@ public final class GeometricSolver {
         final long began; final Input input; final Cancellation cancellation; int expanded;
         Run(long began,Input input,Cancellation cancellation) { this.began=began;this.input=input;this.cancellation=cancellation; }
         long elapsed() { return Math.max(0,nanoTime.getAsLong()-began); }
+        int pulses;
+        void pulse() { if ((++pulses&15)==0) poll(); }
         void poll() {
             if(cancellation.cancelled() || Thread.currentThread().isInterrupted()) throw new Stopped(Status.CANCELLED,"Cancelled before validated publication");
             if(elapsed()>=input.budget().timeoutNanos()) throw new Stopped(Status.TIMEOUT,"Monotonic search/validation budget exhausted");

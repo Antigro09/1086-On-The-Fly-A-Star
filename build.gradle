@@ -185,6 +185,15 @@ tasks.register('splineCheck', JavaExec) {
     maxHeapSize = '128m'
 }
 
+tasks.register('swerveCheck', JavaExec) {
+    group = 'verification'
+    description = 'Swerve module physics, timed steering, follow and cancellation acceptance.'
+    dependsOn tasks.named('contractTestClasses')
+    classpath = sourceSets.contractTest.runtimeClasspath
+    mainClass = 'pathplanning.motion.SwerveSuite'
+    maxHeapSize = '96m'
+}
+
 tasks.register('motionIntegrationCheck', JavaExec) {
     group = 'verification'
     description = 'Bounded common motion proposal integration; no robot following.'
@@ -260,6 +269,7 @@ tasks.named('check') {
     dependsOn tasks.named('timingCheck')
     dependsOn tasks.named('splineCheck')
     dependsOn tasks.named('motionIntegrationCheck')
+    dependsOn tasks.named('swerveCheck')
 }
 
 tasks.register('verifyWorldStateTestFixturePin') {
@@ -293,4 +303,36 @@ jar {
     manifest {
         attributes('Main-Class': application.mainClass.get())
     }
+}
+
+// Optional local practice selector. Only these two controller-independent sources and
+// the desktop provider are compiled. Neither WPILib nor a robot jar enters Studio.
+if (project.hasProperty('kitbotStudio')) {
+    def kit = file(project.property('kitbotStudio'))
+    def staged = tasks.register('studioPracticeSources', Sync) {
+        from(new File(kit, 'src/main/java')) {
+            include 'frc/robot/kitbot/Arena.java', 'frc/robot/kitbot/FuelPlanner.java'
+        }
+        from(new File(kit, 'src/studio/java')) { include 'frc/robot/kitbot/KitbotSelector.java' }
+        into layout.buildDirectory.dir('generated/studio')
+        doLast {
+            if (destinationDir.listFiles() == null || fileTree(destinationDir).files.size() != 3)
+                throw new GradleException('kitbotStudio must point to a configured FRC-Swerve-Kitbot checkout.')
+        }
+    }
+    sourceSets.dashboard.java.srcDir(staged)
+    sourceSets.dashboard.resources.srcDir(new File(kit, 'src/studio/resources'))
+}
+
+tasks.register('studioJar', Jar) {
+    group = 'build'
+    description = 'Package the loopback planning workbench with its desktop-only dependencies.'
+    dependsOn tasks.named('dashboardClasses')
+    archiveFileName = 'AStar-Studio.jar'
+    manifest { attributes('Main-Class': 'pathplanning.dashboard.DashboardServer') }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from { sourceSets.dashboard.runtimeClasspath.findAll { it.exists() }.collect { it.isDirectory() ? it : zipTree(it) } }
+    exclude 'META-INF/*.RSA', 'META-INF/*.SF', 'META-INF/*.DSA', 'module-info.class', '**/module-info.class'
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
 }

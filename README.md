@@ -1,6 +1,12 @@
-# 1086 geometric A* backend
+# 1086 A* Studio and planner
 
-This library proposes collision-validated **geometric paths** for an immutable World-State request. World-State and robot code choose tasks, maintain targets and match state, guard execution, and verify physical success. A successful search completes no physical objective. Robot-code integration is on hold.
+[Open Studio on this computer](http://127.0.0.1:8086/studio) · [Home setup and data flow](https://github.com/Antigro09/Custom-Vision/blob/codex/home-vision/docs/HOME.md) · [Editor, physics and field setup](docs/Studio.md) · [20 ms benchmark and kitbot timing](../FRC-Swerve-Kitbot/docs/TIMING.md)
+
+On macOS double-click **Open A-Star.command**. For an explicit kitbot-enabled build run `./gradlew --offline -PkitbotStudio=../FRC-Swerve-Kitbot studioJar`, then `java -Xmx160m -jar build/libs/AStar-Studio.jar --port 8086`. The original Field Lab remains at `/`. The editor and telemetry bridge are laptop tools and cannot command a drivetrain.
+
+## Library boundaries
+
+This library proposes collision-validated **geometric paths** for an immutable World-State request. World-State and robot code choose tasks, maintain targets and match state, guard execution, and verify physical success. A successful search completes no physical objective. The separate low-speed practice controller uses this geometry plus the new bounded swerve timing layer. The competition shadow integration remains advisory.
 
 The optional `CurvedMotionPlanner` evaluates **whole-route cubic Bézier splines with variable speed and acceleration**, choosing the fastest feasible candidate within a shared bounded budget. Its continuous-space refinement moves interior anchors and couples the complete curve, instead of preserving grid lines with small corner fillets. The local Sandbox displays actual controls and their separate motion profile. [Curved motion](docs/curved-motion.md) explains certification, timing, moving-goal replacement and point-mass limits.
 

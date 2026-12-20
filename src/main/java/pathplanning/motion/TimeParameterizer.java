@@ -8,7 +8,7 @@ import java.util.Objects;
 import pathplanning.geometric.Geometry.Pose;
 import pathplanning.motion.MotionPath.*;
 
-/** Optional offline motion timing; no following, actuator or objective-completion authority.
+/** Bounded pure-Java motion timing; no following, actuator or objective-completion authority.
  * maxAcceleration bounds the total linear acceleration norm. Curvature bounds apply to the
  * entire incoming knot interval, so normal and tangential acceleration are constrained together.
  * The reachable-speed passes minimize time in the fixed, conservative, piecewise-linear squared
@@ -32,7 +32,7 @@ public final class TimeParameterizer {
         if (curve == null || curve.knots().isEmpty() || curve.knots().size() > MAX_KNOTS || curve.segments().size() > MAX_SEGMENTS)
             throw bad("Missing or excessive curve");
         if (curve.segments().isEmpty()) return curve;
-        List<Knot> normalized = new ArrayList<>(); double distance = 0;
+        List<Knot> normalized = new ArrayList<>(curve.knots().size()); double distance = 0;
         Knot previous = curve.knots().get(0);
         if (previous == null || previous.segment() != 0 || previous.u() != 0 || previous.distanceM() != 0)
             throw bad("First knot must be the curve origin");
@@ -55,6 +55,50 @@ public final class TimeParameterizer {
 
     /** Poll may throw the caller's cancellation/budget exception; it is deliberately propagated. */
     public static Profile profile(Curve curve, Limits limits, Runnable poll) {
+        return schedule(curve, limits, null, poll).finish(poll);
+    }
+
+    /** The motor envelope decreases linearly with wheel speed at fixed bus voltage.
+     * It is combined with the constant acceleration cap, never used to loosen it. */
+    record Ramp(double intercept, double slope) {
+        double at(double squared) { return intercept - slope * Math.sqrt(Math.max(0,squared)); }
+        double cap(double k) {
+            // Positive root of k*v² + slope*v = intercept, including k = 0.
+            return square(2*intercept / (slope + Math.sqrt(slope*slope + 4*k*intercept)));
+        }
+    }
+
+    // Rank by the exact time law without building every rejected trajectory's
+    // Cartesian samples. The arrays and angular switches remain private.
+    static final class Schedule {
+        private final Curve curve;
+        private final Translation translation;
+        private final Angular angular;
+        private final double heading;
+        private final List<Double> boundaries;
+        final double duration;
+        Schedule(Curve curve, Translation translation, Angular angular, double duration,
+                 double heading, Runnable poll) {
+            if (!finite(duration) || duration < 0 || duration > 1e9) throw bad("Unrepresentable profile duration");
+            if (duration>0 && angular.duration==0 && (angular.initial!=0 || angular.terminal!=0))
+                throw bad("Nonzero angular velocity cannot hold a zero-turn angular profile");
+            this.curve=curve;
+            this.translation=translation;
+            this.angular=angular;
+            this.heading=heading;
+            this.duration=duration;
+            boundaries=new ArrayList<>();
+            boundaries.add(0.0);
+            boundaries.add(duration);
+            angular.boundaries(boundaries,duration,poll);
+            boundaries.sort(Comparator.naturalOrder());
+        }
+        Profile finish(Runnable poll) {
+            return assemble(curve,translation,angular,duration,heading,boundaries,poll);
+        }
+    }
+
+    static Schedule schedule(Curve curve, Limits limits, Ramp ramp, Runnable poll) {
         Objects.requireNonNull(poll, "poll");
         double[] curvatureBounds = validate(curve, limits, poll);
         double turn = wrap(limits.endHeading() - limits.startHeading());
@@ -62,10 +106,12 @@ public final class TimeParameterizer {
         if (curve.lengthM() == 0) {
             if (limits.startSpeed() != 0 || limits.endSpeed() != 0)
                 throw bad("Stationary geometry cannot preserve a nonzero boundary speed");
-            return assemble(curve, null, angular, angular.duration, limits.startHeading(), poll);
+            return new Schedule(curve, null, angular, angular.duration, limits.startHeading(), poll);
         }
-        Grid grid = grid(curve, limits, curvatureBounds, poll);
-        double[] speedSquared = grid.caps.clone();
+        Grid grid = grid(curve, limits, curvatureBounds, ramp, poll);
+        // The grid is private to this solve. Refine the caps in place, then
+        // reuse its two scratch vectors only after the final feasibility pass.
+        double[] speedSquared = grid.caps;
         double startSquared = square(limits.startSpeed()), endSquared = square(limits.endSpeed());
         if (startSquared > grid.caps[0] + tolerance(grid.caps[0]) || endSquared > grid.caps[grid.caps.length - 1] + tolerance(grid.caps[grid.caps.length - 1]))
             throw bad("Boundary speed exceeds a conservative curvature/stop speed cap");
@@ -75,29 +121,30 @@ public final class TimeParameterizer {
             poll.run();
             for (int i = 1; i < speedSquared.length; i++) {
                 poll.run();
-                double reachable = reachable(speedSquared[i - 1], grid.distance[i] - grid.distance[i - 1], grid.curvature[i], limits.maxAcceleration());
+                double reachable = reachable(speedSquared[i - 1], grid.distance[i] - grid.distance[i - 1], grid.curvature[i], limits.maxAcceleration(), ramp);
                 if (i == speedSquared.length - 1 && endSquared > reachable + tolerance(reachable))
                     throw bad("Insufficient distance to reach the requested end speed");
                 speedSquared[i] = Math.min(speedSquared[i], reachable);
             }
             for (int i = speedSquared.length - 2; i >= 0; i--) {
                 poll.run();
-                double reachable = reachable(speedSquared[i + 1], grid.distance[i + 1] - grid.distance[i], grid.curvature[i + 1], limits.maxAcceleration());
+                double reachable = reachable(speedSquared[i + 1], grid.distance[i + 1] - grid.distance[i], grid.curvature[i + 1], limits.maxAcceleration(), ramp);
                 if (i == 0 && startSquared > reachable + tolerance(reachable))
                     throw bad("Insufficient distance to brake from the requested start speed");
                 speedSquared[i] = Math.min(speedSquared[i], reachable);
             }
-            if (feasible(grid, speedSquared, limits, poll)) { converged = true; break; }
+            if (feasible(grid, speedSquared, limits, ramp, poll)) { converged = true; break; }
         }
         if (!converged) throw bad("Reachable-speed passes did not certify the bounded envelope");
         // Never repair infeasible endpoints by silently lowering their requested velocities.
         if (Math.abs(speedSquared[0] - startSquared) > tolerance(startSquared) || Math.abs(speedSquared[speedSquared.length - 1] - endSquared) > tolerance(endSquared))
             throw bad("Boundary speeds cannot be preserved");
         speedSquared[0] = startSquared; speedSquared[speedSquared.length - 1] = endSquared;
-        if (!feasible(grid, speedSquared, limits, poll)) throw bad("Exact boundary speeds cannot satisfy the conservative acceleration envelope");
-        double[] times = new double[speedSquared.length];
-        double[] speeds = new double[speedSquared.length];
-        for (int i = 0; i < speeds.length; i++) speeds[i] = Math.sqrt(Math.max(0, speedSquared[i]));
+        if (!feasible(grid, speedSquared, limits, ramp, poll)) throw bad("Exact boundary speeds cannot satisfy the conservative acceleration envelope");
+        double[] times = grid.curvature;
+        times[0] = 0;
+        double[] speeds = speedSquared;
+        for (int i = 0; i < speeds.length; i++) speeds[i] = Math.sqrt(Math.max(0, speeds[i]));
         speeds[0] = limits.startSpeed(); speeds[speeds.length - 1] = limits.endSpeed();
         for (int i = 1; i < times.length; i++) {
             poll.run();
@@ -122,7 +169,7 @@ public final class TimeParameterizer {
             } else throw bad("Longer angular synchronization with two nonzero linear boundary speeds is unsupported; boundary velocities were not changed");
             translationDuration = angular.duration;
         }
-        return assemble(curve, new Translation(grid.distance, times, speeds), angular,
+        return new Schedule(curve, new Translation(grid.distance, times, speeds), angular,
                 translationDuration, limits.startHeading(), poll);
     }
 
@@ -169,6 +216,7 @@ public final class TimeParameterizer {
                 if (p == null || !finite(p.x(), p.y(), p.headingRadians()) || Math.abs(p.x()) > 10_000 || Math.abs(p.y()) > 10_000) throw bad("Invalid Bézier control point");
         }
         double[] certifiedBounds = new double[curve.knots().size()];
+        double[] controls = new double[8];
         Knot previous = null; int index = 0;
         for (Knot k : curve.knots()) {
             poll.run();
@@ -195,7 +243,7 @@ public final class TimeParameterizer {
                         double turn = wrap(Math.atan2(right.y(), right.x()) - Math.atan2(left.y(), left.x()));
                         if (Math.abs(turn) > 1e-7 && !previous.stop()) throw bad("Tangent-discontinuous join lacks its required stop");
                     }
-                    double certified = BezierSmoother.curvatureBound(restrict(incoming, from, k.u()));
+                    double certified = intervalBound(incoming, from, k.u(), controls);
                     if (!finite(certified) || certified > k.curvatureBound() + Math.max(1e-10, certified * 1e-7))
                         throw bad("Incoming curvature bound is smaller than its whole-interval certificate");
                     // Even accepted outward-rounding discrepancies must never loosen acceleration caps.
@@ -216,21 +264,37 @@ public final class TimeParameterizer {
         return certifiedBounds;
     }
 
-    private static Bezier restrict(Bezier b, double from, double to) {
-        Bezier left = to == 1 ? b : split(b, to)[0];
-        return from == 0 ? left : split(left, from / to)[1];
+    // De Casteljau on [0,to] then [from/to,1]. Validate every interval without
+    // allocating the two unused half-curves and twelve temporary poses per knot.
+    private static double intervalBound(Bezier b, double from, double to, double[] c) {
+        restrict(b.p0().x(),b.p1().x(),b.p2().x(),b.p3().x(),from,to,c,0);
+        restrict(b.p0().y(),b.p1().y(),b.p2().y(),b.p3().y(),from,to,c,1);
+        return BezierSmoother.curvatureBound(c[0],c[1],c[2],c[3],c[4],c[5],c[6],c[7]);
     }
-    private static Bezier[] split(Bezier b, double u) {
-        Pose a = lerp(b.p0(), b.p1(), u), c = lerp(b.p1(), b.p2(), u), d = lerp(b.p2(), b.p3(), u);
-        Pose e = lerp(a, c, u), f = lerp(c, d, u), point = lerp(e, f, u);
-        return new Bezier[]{new Bezier(b.p0(), a, e, point), new Bezier(point, f, d, b.p3())};
+    private static void restrict(double a,double b,double c,double d,double from,double to,
+            double[] result,int axis) {
+        if (to != 1) {
+            double x = a+(b-a)*to, y = b+(c-b)*to, z = c+(d-c)*to;
+            b = x;
+            c = x+(y-x)*to;
+            d = c+(y+(z-y)*to-c)*to;
+        }
+        if (from != 0) {
+            double u = from/to;
+            double x = a+(b-a)*u, y = b+(c-b)*u, z = c+(d-c)*u;
+            double e = x+(y-x)*u;
+            c = z;
+            b = y+(z-y)*u;
+            a = e+(b-e)*u;
+        }
+        result[axis] = a;
+        result[axis+2] = b;
+        result[axis+4] = c;
+        result[axis+6] = d;
     }
-    private static Pose lerp(Pose a, Pose b, double u) { return new Pose(a.x() + (b.x() - a.x()) * u, a.y() + (b.y() - a.y()) * u, 0); }
 
-    private record Point(double distance, double curvature, boolean stop) {}
     private record Grid(double[] distance, double[] curvature, double[] caps) {}
-    private static Grid grid(Curve curve, Limits l, double[] curvatureBounds, Runnable poll) {
-        List<Point> values = new ArrayList<>(); values.add(new Point(0, 0, false));
+    private static Grid grid(Curve curve, Limits l, double[] curvatureBounds, Ramp ramp, Runnable poll) {
         List<Knot> knots = curve.knots();
         // The smoother's outward-rounded certificate can assign an ulp-sized bound to a line.
         boolean flat = Arrays.stream(curvatureBounds).allMatch(k -> k <= 1e-10);
@@ -245,35 +309,67 @@ public final class TimeParameterizer {
                 extra.add(ended - (peak - square(end)) / (2 * a));
                 began = ended; start = end;
             }
+            if (ramp!=null && knots.size()==2) {
+                int n=Math.min(4096,(int)Math.ceil(curve.lengthM()/.1));
+                for(int i=1;i<n;i++) extra.add(curve.lengthM()*i/n);
+            }
             extra.sort(Comparator.naturalOrder());
         }
-        int extraAt = 0;
-        for (int i = 1; i < knots.size(); i++) {
-            poll.run(); Knot a = knots.get(i - 1), b = knots.get(i);
-            List<Double> splits = new ArrayList<>(); splits.add((a.distanceM() + b.distanceM()) / 2);
-            while (extraAt < extra.size() && extra.get(extraAt) <= b.distanceM()) {
-                double d = extra.get(extraAt++); if (d > a.distanceM() && d < b.distanceM()) splits.add(d);
-            }
-            splits.sort(Comparator.naturalOrder());
-            for (double d : splits) if (d > values.get(values.size() - 1).distance + 1e-12 && d < b.distanceM() - 1e-12)
-                values.add(new Point(d, curvatureBounds[i], false));
-            values.add(new Point(b.distanceM(), curvatureBounds[i], b.stop() && i < knots.size() - 1));
-            if (values.size() > MAX_NODES) throw bad("Timing refinement exceeds node capacity");
-        }
-        double[] distance = new double[values.size()], curvature = new double[values.size()], caps = new double[values.size()];
+        // Merge the sorted extra points with one midpoint per knot interval. Most
+        // curved paths have no extras and fit these three arrays exactly.
+        int capacity = Math.min(MAX_NODES, 2*knots.size()-1+extra.size());
+        double[] distance = new double[capacity], curvature = new double[capacity], caps = new double[capacity];
         Arrays.fill(caps, square(l.maxSpeed()));
-        for (int i = 0; i < values.size(); i++) {
-            poll.run(); Point p = values.get(i); distance[i] = p.distance; curvature[i] = p.curvature;
-            if (p.stop) caps[i] = 0;
-            if (i > 0 && curvature[i] > 0) {
+        int count=1, extraAt=0;
+        for (int i = 1; i < knots.size(); i++) {
+            poll.run();
+            Knot a = knots.get(i-1), b = knots.get(i);
+            double mid = (a.distanceM()+b.distanceM())/2;
+            boolean midpoint = true;
+            while (midpoint || extraAt < extra.size() && extra.get(extraAt) <= b.distanceM()) {
+                double d;
+                if (midpoint && (extraAt == extra.size() || mid <= extra.get(extraAt))) {
+                    d = mid;
+                    midpoint = false;
+                } else d = extra.get(extraAt++);
+                if (d > distance[count-1]+1e-12 && d < b.distanceM()-1e-12) {
+                    if (count >= capacity) throw bad("Timing refinement exceeds node capacity");
+                    distance[count] = d;
+                    curvature[count++] = curvatureBounds[i];
+                }
+            }
+            if (count >= capacity) throw bad("Timing refinement exceeds node capacity");
+            distance[count] = b.distanceM();
+            if (b.stop() && i < knots.size()-1) caps[count] = 0;
+            curvature[count++] = curvatureBounds[i];
+        }
+        for (int i=1;i<count;i++) {
+            poll.run();
+            if (curvature[i] > 0) {
                 double cap = Math.min(l.maxCentripetalAcceleration(), l.maxAcceleration()) / curvature[i];
+                if (ramp != null) cap = Math.min(cap, ramp.cap(curvature[i]));
                 caps[i] = Math.min(caps[i], cap); caps[i - 1] = Math.min(caps[i - 1], cap);
             }
         }
-        return new Grid(distance, curvature, caps);
+        return count == capacity ? new Grid(distance,curvature,caps)
+                : new Grid(Arrays.copyOf(distance,count),Arrays.copyOf(curvature,count),Arrays.copyOf(caps,count));
     }
 
     /** Maximum reachable squared speed with constant tangential acceleration across this edge. */
+    private static double reachable(double x, double distance, double curvature, double acceleration, Ramp ramp) {
+        double top = reachable(x,distance,curvature,acceleration);
+        if (ramp == null || top <= x || ramp.at(top) >= acceleration) return top;
+        // Constant tangential acceleration on the edge. Both required normal
+        // acceleration and back EMF are greatest at the faster endpoint.
+        double low = x, high = top;
+        for (int i=0;i<34;i++) {
+            double y = (low+high)/2;
+            if (Math.hypot((y-x)/(2*distance),curvature*y) <= ramp.at(y)) low=y;
+            else high=y;
+        }
+        return low;
+    }
+
     private static double reachable(double x, double distance, double curvature, double acceleration) {
         if (!(distance > 0)) throw bad("Timing nodes must have positive arc-length separation");
         if (curvature == 0) return x + 2 * distance * acceleration;
@@ -282,29 +378,33 @@ public final class TimeParameterizer {
         if (discriminant < -tolerance(r * r * (1 + h2))) throw bad("Curvature consumes the total acceleration limit");
         return Math.min(acceleration / curvature, (x + Math.sqrt(Math.max(0, discriminant))) / (1 + h2));
     }
-    private static boolean feasible(Grid g, double[] w, Limits l, Runnable poll) {
+    private static boolean feasible(Grid g, double[] w, Limits l, Ramp ramp, Runnable poll) {
         for (int i = 1; i < w.length; i++) {
             poll.run();
             double tangent = (w[i] - w[i - 1]) / (2 * (g.distance[i] - g.distance[i - 1]));
             double normal = g.curvature[i] * Math.max(w[i], w[i - 1]);
-            if (!finite(tangent, normal) || Math.hypot(tangent, normal) > l.maxAcceleration() + tolerance(l.maxAcceleration()) ||
+            double cap = ramp == null ? l.maxAcceleration()
+                    : Math.min(l.maxAcceleration(), ramp.at(Math.max(w[i],w[i-1])));
+            if (!finite(tangent, normal) || Math.hypot(tangent, normal) > cap + tolerance(l.maxAcceleration()) ||
                     normal > l.maxCentripetalAcceleration() + tolerance(l.maxCentripetalAcceleration())) return false;
         }
         return true;
     }
 
     private record Translation(double[] distances, double[] times, double[] speeds) {
-        double[] at(double time) {
+        void at(double time, double[] out) {
             int last = times.length - 1;
-            if (time < times[0]) return new double[]{distances[0], speeds[0], 0};
-            if (time >= times[last]) return new double[]{distances[last], speeds[last], 0};
+            if (time < times[0]) { out[0]=distances[0]; out[1]=speeds[0]; out[2]=0; return; }
+            if (time >= times[last]) { out[0]=distances[last]; out[1]=speeds[last]; out[2]=0; return; }
             int lo = 0, hi = last;
             while (lo + 1 < hi) { int mid = (lo + hi) >>> 1; if (times[mid] <= time) lo = mid; else hi = mid; }
             double span = times[hi] - times[lo], dt = time - times[lo], a = (speeds[hi] - speeds[lo]) / span;
-            return new double[]{distances[lo] + speeds[lo] * dt + .5 * a * dt * dt, speeds[lo] + a * dt, a};
+            out[0] = distances[lo] + speeds[lo] * dt + .5 * a * dt * dt;
+            out[1] = speeds[lo] + a * dt;
+            out[2] = a;
         }
     }
-    private record Angular(double angle, double sign, double initial, double terminal, double acceleration,
+    record Angular(double angle, double sign, double initial, double terminal, double acceleration,
                            double peak, double accelerateTime, double cruiseTime, double decelerateTime, double duration) {
         static Angular minimum(double angle, double speed, double acceleration, double initial, double terminal) {
             Angular best = null;
@@ -339,16 +439,16 @@ public final class TimeParameterizer {
             if (initial == 0) return total - duration;
             throw bad("Longer angular synchronization with two nonzero angular boundary velocities is unsupported");
         }
-        double[] at(double time, double total) {
-            if (time <= 0) return new double[]{0, initial};
-            if (time >= total) return new double[]{angle, terminal};
+        void at(double time, double total, double[] out) {
+            if (time <= 0) { out[0]=0; out[1]=initial; return; }
+            if (time >= total) { out[0]=angle; out[1]=terminal; return; }
             if (duration == 0) {
                 if (total > 0 && (initial != 0 || terminal != 0)) throw bad("Nonzero angular velocity cannot hold a zero-turn angular profile");
-                return new double[]{0, initial};
+                out[0]=0; out[1]=initial; return;
             }
             double factor = factor(total), local = (time - offset(total)) / factor;
-            if (local <= 0) return new double[]{0, initial};
-            if (local >= duration) return new double[]{angle, terminal};
+            if (local <= 0) { out[0]=0; out[1]=initial; return; }
+            if (local >= duration) { out[0]=angle; out[1]=terminal; return; }
             double v0 = sign * initial, position, velocity;
             if (local <= accelerateTime) { position = v0 * local + .5 * acceleration * local * local; velocity = v0 + acceleration * local; }
             else if (local <= accelerateTime + cruiseTime) {
@@ -357,35 +457,44 @@ public final class TimeParameterizer {
                 double remaining = duration - local, v1 = sign * terminal;
                 position = sign * angle - v1 * remaining - .5 * acceleration * remaining * remaining; velocity = v1 + acceleration * remaining;
             }
-            return new double[]{sign * position, sign * velocity / factor};
+            out[0] = sign * position;
+            out[1] = sign * velocity / factor;
         }
         void boundaries(List<Double> result, double total, Runnable poll) {
             if (duration == 0) return;
             double factor = factor(total), offset = offset(total);
+            double[] state = new double[2];
             double[] phase = {offset, offset + accelerateTime * factor, offset + (accelerateTime + cruiseTime) * factor, offset + duration * factor};
             if (initial == 0 && terminal == 0 || terminal != 0 && offset > 0) phase[3] = total;
             for (int i = 1; i < phase.length; i++) {
                 poll.run(); double from = phase[i - 1], to = phase[i];
                 if (to <= from) continue;
-                double w0 = at(from, total)[1], w1 = at(to, total)[1];
+                at(from,total,state);
+                double w0 = state[1];
+                at(to,total,state);
+                double w1 = state[1];
                 int steps = Math.max(1, (int)Math.ceil(Math.max(Math.abs(w0), Math.abs(w1)) * (to - from) / (Math.PI / 2)));
                 if (steps > 1024) throw bad("Angular timing exceeds bounded winding/sample capacity");
                 for (int step = 0; step <= steps; step++) { poll.run(); result.add(from + (to - from) * step / steps); }
             }
         }
     }
-    private static Profile assemble(Curve curve, Translation translation, Angular angular, double duration, double heading, Runnable poll) {
-        if (!finite(duration) || duration < 0 || duration > 1e9) throw bad("Unrepresentable profile duration");
-        List<Double> boundaries = new ArrayList<>(); boundaries.add(0.0); boundaries.add(duration);
-        if (translation != null) for (double t : translation.times) boundaries.add(t);
-        angular.boundaries(boundaries, duration, poll);
-        boundaries.sort(Comparator.naturalOrder());
-        List<Sample> samples = new ArrayList<>(); double peak = 0, previous = -1;
-        for (double time : boundaries) {
+    private static Profile assemble(Curve curve, Translation translation, Angular angular, double duration,
+                                    double heading, List<Double> boundaries, Runnable poll) {
+        int linearCount = translation == null ? 0 : translation.times.length;
+        List<Sample> samples = new ArrayList<>(linearCount + boundaries.size());
+        double peak = 0, previous = -1;
+        double[] linear = new double[3], rotation = new double[2];
+        // Translation times already increase. Merge the angular boundaries without
+        // boxing or sorting the hundreds of existing translation samples.
+        int i=0,j=0;
+        while (i<linearCount || j<boundaries.size()) {
+            double time = i<linearCount && (j==boundaries.size() || translation.times[i]<=boundaries.get(j))
+                    ? translation.times[i++] : boundaries.get(j++);
             poll.run(); time = Math.max(0, Math.min(duration, time)); if (time == previous) continue;
             if (previous >= 0 && time - previous <= 8 * Math.ulp(Math.max(time, previous)) && time != duration) continue;
-            double[] linear = translation == null ? new double[]{0, 0, 0} : translation.at(time);
-            double[] rotation = angular.at(time, duration);
+            if (translation != null) translation.at(time,linear);
+            angular.at(time,duration,rotation);
             Sample value = sample(curve, time, linear[0], linear[1], linear[2], wrap(heading + rotation[0]), rotation[1], poll);
             samples.add(value); peak = Math.max(peak, value.speedMps()); previous = time;
         }
@@ -406,20 +515,34 @@ public final class TimeParameterizer {
         else if (s >= b.distanceM()) u = to;
         else {
             double span = arcLength(bezier, from, to, poll), target = span * (s - a.distanceM()) / (b.distanceM() - a.distanceM());
+            // Safeguarded Newton converges in a few evaluations on regular
+            // cubics. Keep a bisection bracket for very small derivatives.
             double left = from, right = to;
-            for (int j = 0; j < 35; j++) { poll.run(); double mid = (left + right) / 2; if (arcLength(bezier, from, mid, poll) < target) left = mid; else right = mid; }
-            u = (left + right) / 2;
+            u = from + (to - from) * target / span;
+            for (int j = 0; j < 40; j++) {
+                poll.run();
+                double error = arcLength(bezier, from, u, poll) - target;
+                if (Math.abs(error) <= 1e-12 * span) break;
+                if (error < 0) left = u; else right = u;
+                double step = j < 5 ? u - error / derivativeNorm(bezier, u) : Double.NaN;
+                u = step > left && step < right ? step : (left + right) / 2;
+            }
         }
         Pose p = bezier.at(u), derivative = bezier.derivative(u);
         double norm = Math.hypot(derivative.x(), derivative.y());
         double tangent = norm > 1e-12 ? Math.atan2(derivative.y(), derivative.x()) : s == 0 ? first.tangentRadians() : b.tangentRadians();
         Sample result = new Sample(time, s, segment, u, p.x(), p.y(), heading, tangent, speed, acceleration, speed * Math.cos(tangent), speed * Math.sin(tangent), omega);
-        if (!finite(time, s, u, p.x(), p.y(), heading, tangent, speed, acceleration, result.vxMps(), result.vyMps(), omega)) throw bad("Nonfinite timed sample");
+        if (!finite(time, s, u, p.x(), p.y(), heading)
+                || !finite(tangent, speed, acceleration, result.vxMps(), result.vyMps(), omega)) throw bad("Nonfinite timed sample");
         return result;
     }
 
+    static final class IntegrationLimit extends IllegalArgumentException {
+        private static final long serialVersionUID=1L;
+        IntegrationLimit() { super("Bézier arc integration exceeded bounded refinement"); }
+    }
     // Adaptive Simpson integration is bounded; inverse evaluation never substitutes a polyline chord.
-    private static double arcLength(Bezier b, double a, double z, Runnable poll) {
+    static double arcLength(Bezier b, double a, double z, Runnable poll) {
         if (a == z) return 0;
         double middle = (a + z) / 2, fa = derivativeNorm(b, a), fm = derivativeNorm(b, middle), fz = derivativeNorm(b, z);
         double whole = (z - a) * (fa + 4 * fm + fz) / 6;
@@ -431,13 +554,18 @@ public final class TimeParameterizer {
         double left = (middle - a) * (fa + 4 * fl + fm) / 6, right = (z - middle) * (fm + 4 * fr + fz) / 6;
         double difference = left + right - whole;
         if (Math.abs(difference) <= 15 * error) return left + right + difference / 15;
-        if (depth == 0) throw bad("Bézier arc integration exceeded bounded refinement");
+        if (depth == 0) throw new IntegrationLimit();
         return integrate(b, a, middle, fa, fl, fm, left, error / 2, depth - 1, poll) + integrate(b, middle, z, fm, fr, fz, right, error / 2, depth - 1, poll);
     }
     private static double derivativeNorm(Bezier b, double u) { Pose p = b.derivative(u); return Math.hypot(p.x(), p.y()); }
     private static double wrap(double value) { return Math.atan2(Math.sin(value), Math.cos(value)); }
     private static double square(double value) { return value * value; }
     private static double tolerance(double value) { return 1e-12 * Math.abs(value) + 32 * Math.ulp(Math.abs(value)); }
-    private static boolean finite(double... values) { for (double v : values) if (!Double.isFinite(v)) return false; return true; }
+    private static boolean finite(double x) { return Double.isFinite(x); }
+    private static boolean finite(double x,double y) { return Double.isFinite(x) && Double.isFinite(y); }
+    private static boolean finite(double x,double y,double z) { return finite(x,y) && Double.isFinite(z); }
+    private static boolean finite(double a,double b,double c,double d,double e,double f) {
+        return finite(a,b,c) && finite(d,e,f);
+    }
     private static IllegalArgumentException bad(String detail) { return new IllegalArgumentException(detail); }
 }

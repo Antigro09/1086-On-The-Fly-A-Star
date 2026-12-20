@@ -113,7 +113,7 @@
     if (!finite(time)) throw new Error("Preview time must be finite.");
     time = clamp(time, 0, model.duration);
     const samples = model.samples;
-    if (!model.duration || time === model.duration) return {...samples.at(-1), time_s: time};
+    if (!model.duration || time === model.duration) return {...samples.at(-1), time_s: time, alpha_radps2: 0};
     let low = 0, high = samples.length - 1;
     while (low + 1 < high) { const middle = Math.floor((low + high) / 2); if (samples[middle].time_s <= time) low = middle; else high = middle; }
     const a = samples[low], b = samples[high], dt = b.time_s - a.time_s, elapsed = time - a.time_s;
@@ -123,7 +123,7 @@
     const centripetal = model.curves.length ? Math.abs(curvature(model.curves[p.segment], p.u)) * speed * speed : 0;
     return {...p, time_s: time, distance_m: distance, heading_rad: wrap(a.heading_rad + a.omega_radps * elapsed + angularAcceleration * elapsed * elapsed / 2),
       speed_mps: speed, acceleration_mps2: acceleration, total_acceleration_mps2: Math.hypot(acceleration, centripetal),
-      vx_mps: speed * Math.cos(p.tangent_rad), vy_mps: speed * Math.sin(p.tangent_rad), omega_radps: a.omega_radps + angularAcceleration * elapsed};
+      vx_mps: speed * Math.cos(p.tangent_rad), vy_mps: speed * Math.sin(p.tangent_rad), omega_radps: a.omega_radps + angularAcceleration * elapsed, alpha_radps2:angularAcceleration};
   }
   function createPlayback(model, isCurrent = () => true) {
     const playback = {time: 0, playing: false, finished: false, cancelled: false, sample: sampleAt(model, 0)};
@@ -142,5 +142,5 @@
     };
     return playback;
   }
-  globalThis.MotionPreview = Object.freeze({create, sampleAt, evaluateBezier, arcLength, inverseArcLength, createPlayback});
+  globalThis.MotionPreview = Object.freeze({create, sampleAt, evaluateBezier, curvature, arcLength, inverseArcLength, createPlayback});
 })();

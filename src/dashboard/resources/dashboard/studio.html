@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A* Studio · 1086</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/studio.css">
+<script src="/motion-preview.js" defer></script>
+<script src="/studio.js" defer></script>
+<script src="/studio-chart.js" defer></script>
+<script src="/studio-field.js" defer></script>
+<script src="/studio-files.js" defer></script>
+<script src="/studio-timing.js" defer></script>
+</head>
+<body data-tab="plan">
+<header>
+  <div class="brand"><button class="icon" id="sidebar" aria-label="Toggle sidebar" title="Toggle sidebar"><i data-icon="menu"></i></button>
+    <svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M6 25C6 7 25 25 25 6"/><circle cx="6" cy="25" r="3"/><circle cx="25" cy="6" r="3"/><path d="M10 3v11m-5-8 10 5M5 11l10-5" stroke-width="2"/></svg>
+    <h1>A* Studio</h1><span class="team">1086</span>
+  </div>
+  <nav aria-label="Workspace">
+    <button data-tab="plan" aria-pressed="true"><i data-icon="path"></i>Editor</button>
+    <button data-tab="replay" aria-pressed="false"><i data-icon="film"></i>Replay</button>
+    <button data-tab="robot" aria-pressed="false"><i data-icon="signal"></i>Robot</button>
+  </nav>
+  <div class="right">
+    <button id="map" class="edit"><i data-icon="map"></i><span id="mapName">REBUILT 2026</span><i data-icon="down"></i></button>
+    <button class="icon" id="help" title="Help and shortcuts" aria-label="Help and shortcuts"><i data-icon="help"></i></button>
+  </div>
+</header>
+<main>
+  <aside aria-label="Path and robot properties">
+    <section id="projects" class="edit">
+      <div class="sectionTitle"><h2>Paths</h2>
+        <button class="icon" id="open" aria-label="Open layout" title="Open layout (⌘O)"><i data-icon="load"></i></button>
+        <input id="layout" type="file" hidden accept=".json">
+        <button class="icon" id="save" aria-label="Save layout" title="Save layout (⌘S)"><i data-icon="save"></i></button>
+        <button class="icon" id="new" aria-label="New path" title="New path"><i data-icon="plus"></i></button>
+      </div>
+      <div id="paths" role="group" aria-label="Paths"></div>
+    </section>
+    <section id="properties" class="edit">
+      <div class="sectionTitle"><h2>Path properties</h2>
+        <button class="icon" id="reset" aria-label="Reset path" title="Restore this example"><i data-icon="reset"></i></button>
+        <button class="icon" id="settings" aria-label="Field setup" title="Field size, clearance and pickup"><i data-icon="tune"></i></button>
+      </div>
+      <div id="inspector">
+        <details open id="objective">
+          <summary><i data-icon="target"></i>Target<span id="target">Auto fuel</span></summary>
+          <div class="body">
+            <div id="mode" role="group" aria-label="Target selection">
+              <button id="auto" aria-pressed="true">Auto fuel</button><button id="manual" aria-pressed="false">Set goal</button>
+            </div>
+            <div class="row" id="choice"><span id="reason"></span><button class="link" id="why" title="Compare targets">Compare</button></div>
+          </div>
+        </details>
+        <details open id="editor">
+          <summary><i data-icon="pin"></i>Position<span id="selectedName">Start</span></summary>
+          <div class="body">
+            <select id="selected" aria-label="Selected object"></select>
+            <div class="coords">
+              <label>X<input type="number" step="any" id="x" min="0" aria-label="X in metres">m</label>
+              <label>Y<input type="number" step="any" id="y" min="0" aria-label="Y in metres">m</label>
+            </div>
+            <div class="row slider" id="property"><label for="angle" id="unit">Heading</label><input type="range" min="-180" max="180" step="1" id="angle"><output for="angle" id="angleText"></output></div>
+          </div>
+        </details>
+        <details open id="constraints">
+          <summary><i data-icon="gauge"></i>Global constraints</summary>
+          <div class="body inputs" id="limits"></div>
+        </details>
+        <details id="physics">
+          <summary><i data-icon="base"></i>Robot configuration</summary>
+          <div class="body inputs" id="robotFields"></div>
+        </details>
+        <details id="tracking">
+          <summary><i data-icon="tune"></i>Holonomic PID</summary>
+          <div class="body"><div id="gains"></div>
+          <label class="check"><input type="checkbox" id="feedback">Show controller response</label>
+          <p id="feedbackError"></p>
+          <p>Desktop test at 20 ms with 60 ms lag and an initial error of 5 cm and 3°. Gains affect tracking only.</p>
+          <button id="exportPID" class="textButton">Export practice gains</button>
+          </div>
+        </details>
+        <details id="modules"><summary><i data-icon="wheel"></i>Module forces</summary>
+          <div class="body"><table id="forceTable"><thead><tr><th></th><th>m/s</th><th>N</th><th>A</th><th>V</th></tr></thead><tbody></tbody></table>
+          <p id="moduleNote"></p></div>
+        </details>
+      </div>
+      <div id="profileRow"><i data-icon="base"></i><select id="profile" aria-label="Robot profile"><option value="rebuilt">REBUILT · X2ST</option><option value="practice">Kitbot · low speed</option><option value="custom" disabled>Custom swerve</option></select><button id="importProfile" class="icon" title="Import PathPlanner settings.json" aria-label="Import PathPlanner robot settings"><i data-icon="load"></i></button><input type="file" id="configJSON" hidden accept=".json"></div>
+    </section>
+    <section id="readout" class="monitor">
+      <div class="sectionTitle"><h2 id="source">Kitbot desktop test</h2></div>
+      <div class="inset">
+        <button id="import"><i data-icon="load"></i>Open WPILOG</button><input id="recording" type="file" hidden accept=".wpilog">
+        <p id="record"></p><h3 id="telemetry"></h3><p id="description"></p><dl id="facts"></dl><p id="context"></p>
+      </div>
+    </section>
+  </aside>
+  <div id="workspace">
+    <div class="toolbar">
+      <div id="history" class="edit">
+        <button class="icon" title="Undo (⌘Z)" aria-label="Undo" id="undo" disabled><i data-icon="undo"></i></button>
+        <button class="icon" title="Redo (⇧⌘Z)" aria-label="Redo" id="redo" disabled><i data-icon="redo"></i></button>
+      </div>
+      <div id="tools" role="group" class="edit" aria-label="Edit path">
+        <button data-tool="move" aria-pressed="true" title="Select and move (V)" aria-label="Move"><i data-icon="cursor"></i><span>Move</span></button>
+        <button data-tool="goal" aria-pressed="false" title="Place fixed goal (G)" aria-label="Goal"><i data-icon="pin"></i><span>Goal</span></button>
+        <button data-tool="block" aria-pressed="false" title="Place obstacle (O)" aria-label="Obstacle"><i data-icon="block"></i><span>Obstacle</span></button>
+        <button data-tool="ball" aria-pressed="false" title="Add FUEL (F)" aria-label="Fuel"><i data-icon="ball"></i><span>Fuel</span></button>
+        <button data-tool="erase" aria-pressed="false" title="Erase (E)" aria-label="Erase"><i data-icon="erase"></i></button>
+      </div>
+      <strong id="sceneTitle" class="monitor"></strong>
+      <div class="right">
+        <select id="color" class="edit" aria-label="Path color" title="Color path by">
+          <option value="speed">Velocity</option><option value="accel">Acceleration</option><option value="omega">Angular velocity</option><option value="progress">Progress</option><option value="plain">Solid color</option>
+        </select>
+        <button class="icon" id="view" title="Field layers" aria-label="Field layers" popovertarget="layers"><i data-icon="layers"></i></button>
+        <button class="icon" id="expand" title="Maximize field" aria-label="Maximize field" aria-pressed="false"><i data-icon="expand"></i></button>
+      </div>
+      <div id="layers" popover><h3>Field layers</h3>
+        <label class="check"><input type="checkbox" id="art" checked>Field image</label>
+        <label class="check"><input type="checkbox" id="grid">Metre grid</label>
+        <label class="check"><input type="checkbox" id="margin">Robot clearance</label>
+        <label class="check edit"><input type="checkbox" id="points">Bézier controls</label>
+        <label class="check edit"><input type="checkbox" id="seed">A* seed path</label>
+        <label class="check edit"><input type="checkbox" id="cells">Search cells</label>
+        <label class="check edit"><input type="checkbox" id="steps">Module footprints</label>
+      </div>
+    </div>
+    <div id="stage">
+      <canvas id="field" tabindex="0" aria-label="Path editor. Drag the robot and obstacles or select an item in Position and use the arrow keys."></canvas>
+      <div id="notice" role="status" hidden></div>
+      <div id="zoom"><button id="out" title="Zoom out" aria-label="Zoom out"><i data-icon="minus"></i></button>
+        <button id="fit" title="Fit to window" aria-label="Fit to window">100%</button>
+        <button id="in" title="Zoom in" aria-label="Zoom in"><i data-icon="plus"></i></button></div>
+    </div>
+    <div id="stats">
+      <span id="badge" role="status"></span><span id="curveName"></span>
+      <span id="meters"></span><button id="millis" hidden></button><span id="nodes"></span>
+      <div class="right"><span id="xy"></span><span id="dims"></span></div>
+    </div>
+    <section id="analysis" class="edit">
+      <div id="chartBar">
+        <button id="graphToggle" class="icon" title="Show or hide plot" aria-label="Show or hide plot" aria-pressed="true"><i data-icon="chart"></i></button>
+        <div id="legend" role="group" aria-label="Plot series"></div>
+        <div class="right"><button id="csv" aria-label="Export trajectory CSV" title="Export 20 ms reference and module forces"><i data-icon="save"></i><span>CSV</span></button></div>
+      </div>
+      <div id="plotArea"><canvas id="chart" aria-label="Trajectory plot. Drag to change the playback time."></canvas></div>
+    </section>
+    <div class="timeline" id="timeline">
+      <button id="play" title="Play or pause (Space)" aria-label="Play"><i data-icon="play"></i></button>
+      <button class="icon" id="back" title="Previous step" aria-label="Previous step"><i data-icon="back"></i></button>
+      <button class="icon" id="forward" title="Next step" aria-label="Next step"><i data-icon="forward"></i></button>
+      <select id="track" class="edit" aria-label="Playback type"><option value="motion">Trajectory</option><option value="search">A* search</option></select>
+      <input id="seek" aria-label="Timeline" type="range" min="0" max="1" value="0" step="1">
+      <output id="progress" for="seek">—</output>
+      <select id="speed" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+    </div>
+  </div>
+</main>
+<footer><span id="hint"></span><a href="/field-license.txt" target="_blank" id="credit" rel="noopener">Choreo field</a><a href="/">Field Lab <i data-icon="link"></i></a></footer>
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <div class="row"><h2 id="dialogTitle">A* Studio</h2><button class="icon" id="close" title="Close" aria-label="Close"><i data-icon="close"></i></button></div>
+  <div id="info"></div>
+  <form id="setup" hidden>
+    <div id="fields"></div>
+    <p>Use metres. Objects keep their coordinates when you resize the field. For a new image or a different crop, use the field menu.</p>
+    <p class="error" role="alert" id="error"></p>
+    <button class="primary" type="submit">Apply settings</button>
+  </form>
+</dialog>
+<dialog id="mapDialog" aria-labelledby="mapTitle">
+  <div class="row"><h2 id="mapTitle">Field image</h2><button class="icon" id="mapClose" title="Close" aria-label="Close"><i data-icon="close"></i></button></div>
+  <div class="row maptools">
+    <button id="seasonMap"><i data-icon="map"></i>REBUILT 2026</button>
+    <button id="blankMap">Blank floor</button>
+    <button id="upload"><i data-icon="load"></i>Open image</button><input id="uploadFile" type="file" hidden accept="image/png,image/jpeg,image/webp">
+    <button id="calibrate">Choreo JSON</button><input id="calibration" type="file" hidden accept=".json">
+  </div>
+  <canvas id="calibrationView" aria-label="Click the top left and bottom right of the playable field"></canvas>
+  <p id="mapHelp">Click the top left and bottom right of the playable area or enter pixel coordinates. The origin is at the lower left, with +Y up.</p>
+  <form id="crop">
+    <div id="calibrationInputs"></div>
+    <p>Images provide a background only. Add measured obstacles where the robot cannot drive. Field size changes scale the example positions.</p>
+    <p class="error" id="fileError" role="alert"></p><button class="primary" type="submit">Apply field</button>
+  </form>
+</dialog>
+</body></html>

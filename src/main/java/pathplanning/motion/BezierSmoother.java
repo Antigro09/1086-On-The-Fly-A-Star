@@ -61,13 +61,13 @@ public final class BezierSmoother {
         for (double trim : TRIMS) {
             poll.run();
             Built built=build(points,trim,normalizedTangent);
-            addCertified(onCertified,seen,built,map,robotRadius,poll,"C1 cubic corner candidate, trim="+trim);
+            addCertified(onCertified,seen,built,map,robotRadius,poll,"C1 cubic corner candidate, trim="+trim,false);
         }
         // A piecewise straight fallback deliberately stops at its actual tangent discontinuities.
         // It is never advertised as a smooth passage through a corner or as globally unavoidable.
         if (normalizedTangent==null || aligned(normalizedTangent, direction(points.get(0),points.get(1)))) {
             addCertified(onCertified,seen,build(points,0,normalizedTangent),map,robotRadius,poll,
-                    "Validated piecewise straight fallback; internal tangent discontinuities require stops");
+                    "Validated piecewise straight fallback; internal tangent discontinuities require stops",false);
         }
     }
     /** Certifies exact caller-supplied cubic control polygons, without seed-corner trimming.
@@ -76,6 +76,9 @@ public final class BezierSmoother {
      * True directional join discontinuities require stops; this entry point does not promise C1 joins
      * unless the caller supplied equal incoming/outgoing derivative vectors. */
     public static Curve certify(List<Bezier> segments, MapSnapshot map, double radius, Runnable poll) {
+        return certify(segments,map,radius,poll,false);
+    }
+    static Curve certify(List<Bezier> segments, MapSnapshot map, double radius, Runnable poll, boolean timed) {
         validate(List.of(new Pose(0,0,0)),map,radius,null,poll);
         if(segments==null || segments.isEmpty() || segments.size()>MAX_SEGMENTS)return null;
         List<Bezier> controls=new ArrayList<>(segments.size());Set<Integer> stops=new HashSet<>();Bezier previous=null;
@@ -97,7 +100,7 @@ public final class BezierSmoother {
         }
         Curve[] certified=new Curve[1];
         addCertified(value->certified[0]=value,new HashSet<>(),new Built(List.copyOf(controls),Set.copyOf(stops)),
-                map,radius,poll,"Exact supplied cubic controls; directional join stops detected with an ulp roundoff guard");
+                map,radius,poll,"Exact supplied cubic controls; directional join stops detected with an ulp roundoff guard",timed);
         return certified[0];
     }
     /** Rechecks the supplied controls, not earlier seed geometry or a cached certificate.
@@ -134,6 +137,24 @@ public final class BezierSmoother {
         }
         return true;
     }
+    /** A uniform straight cubic needs just one capsule certificate. It is still
+     * timed using its true controls, with internal timing points for accel and brake. */
+    static Curve direct(List<Pose> seed,MapSnapshot map,double radius,Double tangent,Runnable poll) {
+        if(seed.size()<2 || seed.size()>3)return null;
+        Pose a=seed.get(0),b=seed.get(seed.size()-1);
+        if(seed.size()==3 && !samePosition(b,seed.get(1)))return null;
+        double length=distance(a,b),angle=direction(a,b);
+        if(length<.04 || tangent!=null && Math.abs(wrap(tangent-angle))>1e-10)return null;
+        validate(seed,map,radius,tangent,poll);
+        Bezier c=new Bezier(a,along(a,b,1.0/3),along(a,b,2.0/3),b);
+        double pad=Math.max(pointSegmentDistance(c.p1(),a,b),pointSegmentDistance(c.p2(),a,b));
+        if(!SweptCollision.safe(map,a,b,radius+pad+1e-10,poll))return null;
+        double k=curvatureBound(c);
+        if(k>1e-10)return null;
+        return new Curve(List.of(c),List.of(new Knot(0,0,0,a.x(),a.y(),angle,0,false),
+                new Knot(length,0,1,b.x(),b.y(),angle,k,false)),length,"Direct uniform cubic with swept disk");
+    }
+
     private static void validate(List<Pose> seed, MapSnapshot m, double radius, Double tangent, Runnable poll) {
         if(seed==null || seed.isEmpty() || seed.size()>4096 || m==null || poll==null || !finite(radius) || radius<0 || radius>1000 || tangent!=null&&!finite(tangent))
             throw new IllegalArgumentException("Invalid smoother input, footprint radius, tangent or seed size");
@@ -195,9 +216,10 @@ public final class BezierSmoother {
         return new Built(List.copyOf(segments),Set.copyOf(stops));
     }
     private static void addCertified(Consumer<Curve> onCertified, Set<List<Bezier>> seen, Built built,
-            MapSnapshot map,double radius,Runnable poll,String detail) {
+            MapSnapshot map,double radius,Runnable poll,String detail,boolean timed) {
         if(built==null || built.segments().isEmpty() || !seen.add(built.segments()))return;
         Certificate certificate=new Certificate(map,radius,poll);
+        if(timed) certificate.controls=built.segments();
         Bezier first=built.segments().get(0);Pose start=first.p0(),d=first.derivative(0);
         if(norm(d)==0 || !finite(norm(d)))return;
         certificate.knots.add(new Knot(0,0,0,start.x(),start.y(),directionVector(d),0,false));
@@ -214,76 +236,131 @@ public final class BezierSmoother {
     }
     private static final class Certificate {
         final MapSnapshot map;final double radius;final Runnable poll;final List<Knot> knots=new ArrayList<>();int nodes;double length,arcErrorBound;
+        List<Bezier> controls;
         Certificate(MapSnapshot map,double radius,Runnable poll){this.map=map;this.radius=radius;this.poll=poll;}
-        boolean interval(Bezier curve,int segment,double u0,double u1,int depth) {
-            poll.run();if(++nodes>MAX_NODES || knots.size()>=MAX_KNOTS)return false;
-            double chord=distance(curve.p0(),curve.p3()),polygon=distance(curve.p0(),curve.p1())+distance(curve.p1(),curve.p2())+distance(curve.p2(),curve.p3());
-            double deviation=Math.max(pointSegmentDistance(curve.p1(),curve.p0(),curve.p3()),pointSegmentDistance(curve.p2(),curve.p0(),curve.p3()));
-            // Distance to a convex chord capsule is convex. Its maximum over the control hull
-            // is bounded by the control vertices; every point of the Bézier lies in that hull.
-            double guardedDeviation=deviation==0?0:deviation+32*Math.ulp(Math.max(1,Math.max(norm(curve.p0()),norm(curve.p3()))));
-            boolean collisionSafe=SweptCollision.safe(map,curve.p0(),curve.p3(),radius+guardedDeviation,poll);
-            double bound=curvatureBound(curve),sampled=Math.max(pointCurvature(curve,0),Math.max(pointCurvature(curve,.5),pointCurvature(curve,1)));
-            boolean tight=finite(bound,sampled) && bound<=Math.max(sampled*1.5,sampled+.02);
-            boolean shortEnough=polygon<=.15 && polygon-chord<=1e-5;
-            if(collisionSafe&&tight&&shortEnough) {
-                double estimate=arcLength(curve),next=length+estimate;
-                if(!finite(estimate,next) || estimate<=0 || next<=length)return false;
-                length=next;arcErrorBound+=Math.max(0,polygon-chord)+32*Math.ulp(polygon);Pose end=curve.p3(),derivative=curve.derivative(1);
-                if(norm(derivative)==0 || !finite(norm(derivative)))return false;
-                knots.add(new Knot(length,segment,u1,end.x(),end.y(),directionVector(derivative),bound,false));return true;
+        // Only endpoints enter swept collision checks. Pass the two inner
+        // controls as coordinates so every split needs just one shared midpoint.
+        boolean interval(Bezier c,int segment,double u0,double u1,int depth) {
+            return interval(c.p0(),c.p1().x(),c.p1().y(),c.p2().x(),c.p2().y(),c.p3(),segment,u0,u1,depth);
+        }
+        private boolean interval(Pose a,double bx,double by,double cx,double cy,Pose d,
+                                 int segment,double u0,double u1,int depth) {
+            poll.run();
+            if(++nodes>MAX_NODES || knots.size()>=MAX_KNOTS)return false;
+            double chord=distance(a,d);
+            double polygon=Math.hypot(bx-a.x(),by-a.y())+Math.hypot(cx-bx,cy-by)+Math.hypot(d.x()-cx,d.y()-cy);
+            if (polygon<=.15 && polygon-chord<=1e-5) {
+                // The control hull fits in a capsule around the chord enlarged by
+                // the greatest distance of either interior control to the chord.
+                double deviation=Math.max(pointSegmentDistance(bx,by,a,d),pointSegmentDistance(cx,cy,a,d));
+                double guard=deviation==0 ? 0 : deviation+32*Math.ulp(Math.max(1,Math.max(norm(a),norm(d))));
+                if (SweptCollision.safe(map,a,d,radius+guard,poll)) {
+                    double bound=curvatureBound(a.x(),a.y(),bx,by,cx,cy,d.x(),d.y());
+                    derivatives.set(a,bx,by,cx,cy,d);
+                    double sampled=Math.max(derivatives.curvature(0),
+                            Math.max(derivatives.curvature(.5),derivatives.curvature(1)));
+                    if(finite(bound,sampled) && bound<=Math.max(sampled*1.5,sampled+.02)) {
+                        // A timed spline integrates the original control polygon directly
+                        // in its certified intervals. Avoid building a second set of knots.
+                        double estimate=controls==null ? derivatives.arcLength(chord,polygon)
+                                : TimeParameterizer.arcLength(controls.get(segment),u0,u1,poll);
+                        double next=length+estimate;
+                        if(!finite(estimate,next) || estimate<=0 || next<=length)return false;
+                        double dx=derivatives.vx(1),dy=derivatives.vy(1), speed=Math.hypot(dx,dy);
+                        if(speed==0 || !finite(speed))return false;
+                        length=next;
+                        arcErrorBound+=Math.max(Math.abs(estimate-chord),Math.abs(polygon-estimate))+32*Math.ulp(polygon);
+                        knots.add(new Knot(next,segment,u1,d.x(),d.y(),Math.atan2(dy,dx),bound,false));
+                        return true;
+                    }
+                }
             }
             if(depth>=MAX_DEPTH)return false;
-            Bezier[] halves=split(curve);double mid=(u0+u1)/2;
-            return interval(halves[0],segment,u0,mid,depth+1)&&interval(halves[1],segment,mid,u1,depth+1);
+            double abx=(a.x()+bx)/2,aby=(a.y()+by)/2,bcx=(bx+cx)/2,bcy=(by+cy)/2;
+            double cdx=(cx+d.x())/2,cdy=(cy+d.y())/2;
+            double lx=(abx+bcx)/2,ly=(aby+bcy)/2,rx=(bcx+cdx)/2,ry=(bcy+cdy)/2;
+            Pose middle=new Pose((lx+rx)/2,(ly+ry)/2,0);
+            double mid=(u0+u1)/2;
+            return interval(a,abx,aby,lx,ly,middle,segment,u0,mid,depth+1)
+                    && interval(middle,rx,ry,cdx,cdy,d,segment,mid,u1,depth+1);
+        }
+        // Scratch for one leaf only, never retained by the result or across calls.
+        private final Derivatives derivatives=new Derivatives();
+    }
+    private static final class Derivatives {
+        double dx0,dx1,dx2,dy0,dy1,dy2,ax0,ax1,ay0,ay1;
+        void set(Pose a,double bx,double by,double cx,double cy,Pose d) {
+            dx0=bx-a.x(); dx1=cx-bx; dx2=d.x()-cx;
+            dy0=by-a.y(); dy1=cy-by; dy2=d.y()-cy;
+            ax0=cx-2*bx+a.x(); ax1=d.x()-2*cx+bx;
+            ay0=cy-2*by+a.y(); ay1=d.y()-2*cy+by;
+        }
+        double vx(double u) { double v=1-u; return 3*(v*v*dx0+2*v*u*dx1+u*u*dx2); }
+        double vy(double u) { double v=1-u; return 3*(v*v*dy0+2*v*u*dy1+u*u*dy2); }
+        double curvature(double u) {
+            double x=vx(u),y=vy(u),speed=Math.hypot(x,y);
+            if(speed==0)return Double.POSITIVE_INFINITY;
+            double ax=6*((1-u)*ax0+u*ax1),ay=6*((1-u)*ay0+u*ay1);
+            return Math.abs(x*ay-y*ax)/(speed*speed*speed);
+        }
+        double arcLength(double chord,double polygon) {
+            double sum=0;
+            for(int i=0;i<GAUSS_X.length;i++) {
+                double u=(GAUSS_X[i]+1)/2;
+                sum+=GAUSS_W[i]*Math.hypot(vx(u),vy(u));
+            }
+            return Math.max(chord,Math.min(polygon,sum/2));
         }
     }
     /** Analytic conservative bound on the complete cubic interval, not sampled curvature. */
     static double curvatureBound(Bezier c) {
-        Pose[] velocity={multiply(subtract(c.p1(),c.p0()),3),multiply(subtract(c.p2(),c.p1()),3),multiply(subtract(c.p3(),c.p2()),3)};
-        Pose[] acceleration={c.secondDerivative(0),c.secondDerivative(1)};
-        double maxSpeed=0,maxAcceleration=0,cross=0;
-        for(Pose v:velocity){maxSpeed=Math.max(maxSpeed,norm(v));for(Pose a:acceleration)cross=Math.max(cross,Math.abs(v.x()*a.y()-v.y()*a.x()));}
-        for(Pose a:acceleration)maxAcceleration=Math.max(maxAcceleration,norm(a));
-        double lower=hullMinimumNorm(velocity)-64*Math.ulp(maxSpeed)-maxSpeed*1e-14;
-        if(!finite(lower,cross,maxAcceleration) || lower<=0)return Double.POSITIVE_INFINITY;
+        return curvatureBound(c.p0().x(),c.p0().y(),c.p1().x(),c.p1().y(),
+                c.p2().x(),c.p2().y(),c.p3().x(),c.p3().y());
+    }
+    static double curvatureBound(double p0x,double p0y,double p1x,double p1y,
+            double p2x,double p2y,double p3x,double p3y) {
+        // Keep the derivative control hull in primitive scalars. This is the
+        // dominant inner loop on the embedded JVM, which may not scalarize arrays.
+        double x0=3*(p1x-p0x),y0=3*(p1y-p0y);
+        double x1=3*(p2x-p1x),y1=3*(p2y-p1y);
+        double x2=3*(p3x-p2x),y2=3*(p3y-p2y);
+        double ax=6*(p2x-2*p1x+p0x),ay=6*(p2y-2*p1y+p0y);
+        double bx=6*(p3x-2*p2x+p1x),by=6*(p3y-2*p2y+p1y);
+        double maxSpeed=Math.max(Math.hypot(x0,y0),Math.max(Math.hypot(x1,y1),Math.hypot(x2,y2)));
+        double maxAcceleration=Math.max(Math.hypot(ax,ay),Math.hypot(bx,by));
+        double cross=Math.max(crossBound(x0,y0,ax,ay,bx,by),Math.max(crossBound(x1,y1,ax,ay,bx,by),
+                crossBound(x2,y2,ax,ay,bx,by)));
+        double lower=hullMinimumNorm(x0,y0,x1,y1,x2,y2)-64*Math.ulp(maxSpeed)-maxSpeed*1e-14;
+        if(!Double.isFinite(lower) || lower<=0)return Double.POSITIVE_INFINITY;
         double upper=cross+16*Math.ulp(cross)+1e-14*maxSpeed*maxAcceleration;
         double result=upper/(lower*lower*lower);
-        return finite(result)?result:Double.POSITIVE_INFINITY;
+        return Double.isFinite(result)?result:Double.POSITIVE_INFINITY;
     }
-    private static double hullMinimumNorm(Pose[] v) {
-        double triangle=cross(v[0],v[1],v[2]);
+    private static double crossBound(double x,double y,double ax,double ay,double bx,double by) {
+        return Math.max(Math.abs(x*ay-y*ax),Math.abs(x*by-y*bx));
+    }
+    private static double hullMinimumNorm(double x0,double y0,double x1,double y1,double x2,double y2) {
+        double triangle=(x1-x0)*(y2-y0)-(y1-y0)*(x2-x0);
         if(triangle!=0) {
-            Pose zero=new Pose(0,0,0);double a=cross(v[0],v[1],zero),b=cross(v[1],v[2],zero),c=cross(v[2],v[0],zero);
+            double a=(y1-y0)*x0-(x1-x0)*y0,b=(y2-y1)*x1-(x2-x1)*y1,c=(y0-y2)*x2-(x0-x2)*y2;
             if(a>=0&&b>=0&&c>=0 || a<=0&&b<=0&&c<=0)return 0;
         }
-        Pose zero=new Pose(0,0,0);
-        return Math.min(pointSegmentDistance(zero,v[0],v[1]),Math.min(pointSegmentDistance(zero,v[1],v[2]),pointSegmentDistance(zero,v[2],v[0])));
+        return Math.min(edgeNorm(x0,y0,x1,y1),Math.min(edgeNorm(x1,y1,x2,y2),edgeNorm(x2,y2,x0,y0)));
     }
-    private static double pointCurvature(Bezier c,double u) {
-        Pose v=c.derivative(u),a=c.secondDerivative(u);double speed=norm(v);
-        if(speed==0)return Double.POSITIVE_INFINITY;
-        return Math.abs(v.x()*a.y()-v.y()*a.x())/(speed*speed*speed);
-    }
-    private static double arcLength(Bezier c) {
-        double sum=0;for(int i=0;i<GAUSS_X.length;i++)sum+=GAUSS_W[i]*norm(c.derivative((GAUSS_X[i]+1)/2));
-        double chord=distance(c.p0(),c.p3()),polygon=distance(c.p0(),c.p1())+distance(c.p1(),c.p2())+distance(c.p2(),c.p3());
-        return Math.max(chord,Math.min(polygon,sum/2));
-    }
-    private static Bezier[] split(Bezier c) {
-        Pose a=mid(c.p0(),c.p1()),b=mid(c.p1(),c.p2()),d=mid(c.p2(),c.p3()),e=mid(a,b),f=mid(b,d),g=mid(e,f);
-        return new Bezier[]{new Bezier(c.p0(),a,e,g),new Bezier(g,f,d,c.p3())};
+    private static double edgeNorm(double x,double y,double u,double v) {
+        double dx=u-x,dy=v-y,square=dx*dx+dy*dy;
+        double t=square==0?0:Math.max(0,Math.min(1,(-x*dx-y*dy)/square));
+        return Math.hypot(x+t*dx,y+t*dy);
     }
     private static Pose along(Pose a,Pose b,double fraction){return new Pose(a.x()+(b.x()-a.x())*fraction,a.y()+(b.y()-a.y())*fraction,0);}
-    private static Pose mid(Pose a,Pose b){return new Pose((a.x()+b.x())/2,(a.y()+b.y())/2,0);}
     private static Pose offset(Pose p,double direction,double distance){return new Pose(p.x()+Math.cos(direction)*distance,p.y()+Math.sin(direction)*distance,0);}
-    private static Pose subtract(Pose a,Pose b){return new Pose(a.x()-b.x(),a.y()-b.y(),0);}
-    private static Pose multiply(Pose p,double factor){return new Pose(p.x()*factor,p.y()*factor,0);}
-    private static double cross(Pose a,Pose b,Pose p){return (b.x()-a.x())*(p.y()-a.y())-(b.y()-a.y())*(p.x()-a.x());}
     private static double pointSegmentDistance(Pose p,Pose a,Pose b) {
+        return pointSegmentDistance(p.x(),p.y(),a,b);
+    }
+    private static double pointSegmentDistance(double px,double py,Pose a,Pose b) {
         double dx=b.x()-a.x(),dy=b.y()-a.y(),square=dx*dx+dy*dy;
-        double t=square==0?0:Math.max(0,Math.min(1,((p.x()-a.x())*dx+(p.y()-a.y())*dy)/square));
-        return Math.hypot(p.x()-a.x()-t*dx,p.y()-a.y()-t*dy);
+        double t=square==0?0:Math.max(0,Math.min(1,((px-a.x())*dx+(py-a.y())*dy)/square));
+        return Math.hypot(px-a.x()-t*dx,py-a.y()-t*dy);
     }
     private static double distance(Pose a,Pose b){return Math.hypot(b.x()-a.x(),b.y()-a.y());}
     private static double norm(Pose p){return Math.hypot(p.x(),p.y());}
@@ -292,5 +369,7 @@ public final class BezierSmoother {
     private static boolean aligned(double a,double b){return Math.abs(wrap(a-b))<=1e-8;}
     private static double wrap(double angle){return Math.atan2(Math.sin(angle),Math.cos(angle));}
     private static boolean samePosition(Pose a,Pose b){return a.x()==b.x()&&a.y()==b.y();}
+    private static boolean finite(double x){return Double.isFinite(x);}
+    private static boolean finite(double x,double y){return Double.isFinite(x) && Double.isFinite(y);}
     private static boolean finite(double... values){for(double v:values)if(!Double.isFinite(v))return false;return true;}
 }
