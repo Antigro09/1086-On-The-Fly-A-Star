@@ -1,0 +1,158 @@
+package frc.robot.kitbot;
+
+import java.awt.*;
+import java.util.*;
+import java.util.List;
+import javax.swing.*;
+
+/** Independent worlds share only a seed and simulation clock. No edits during a comparison. */
+final class CompareView {
+    final LiveSim model=new LiveSim(),old=new LiveSim();
+    final Display display;
+    boolean paused=true;
+    int ticks;
+    CompareView(long seed,boolean graphics)throws Exception{
+        if(Approach.weights==null)throw new IllegalStateException("Missing pickup forecast weights");
+        display=graphics?new Display():null;
+        reset(seed);
+    }
+    void reset(long seed){
+        ticks=0;
+        model.learned=true;
+        for(var s:List.of(model,old)){
+            s.start(seed,true,true);
+            s.plans=0;
+            s.paused=true;s.tick();s.paused=false;
+        }
+        if(!model.intake.balls.equals(old.intake.balls))throw new AssertionError("layout mismatch");
+    }
+    boolean ended(){return ticks>=3000||(model.done&&old.done);}
+    void advance(){
+        if(ended())return;
+        if(!model.done)model.tick();
+        if(!old.done)old.tick();
+        ticks++;
+    }
+    LiveSim clock(){return model.elapsed>=old.elapsed?model:old;}
+    static double[] robot(LiveSim s){return new double[]{s.x,s.y,s.yaw};}
+    static double[] preview(Rollout.Leg leg){
+        if(leg==null)return new double[0];
+        var route=leg.route();
+        int n=(int)Math.ceil(route.duration()/.06)+1;
+        double[] a=new double[n*3];
+        for(int i=0;i<n;i++){
+            var p=route.sample(i*.06);
+            a[3*i]=p.x();a[3*i+1]=p.y();a[3*i+2]=p.headingRadians();
+        }
+        return a;
+    }
+    static String explain(LiveSim s){
+        if(s.decision==null)return s.status;
+        var text=new StringBuilder();
+        for(var f:s.decision.futures())text.append(Display.fmt("#%d → %s  %.2f + %.2f FUEL  %.2f/s   ",
+                f.first().id(),f.second()==null?"end":"#"+f.second().id(),f.first().forecast().estimate,
+                f.extra(),f.score()));
+        return text.toString();
+    }
+    private double[] lastModel,lastBaseline;
+    void send(LiveSim.Feed feed){
+        model.paused=paused;
+        feed.send(model);
+        model.paused=false;
+        feed.publish("BaselineRobot",robot(old));
+        feed.out.getEntry("BaselineCollected").setDouble(old.intake.collected);
+        feed.out.getEntry("BaselineTime").setDouble(old.elapsed);
+        feed.out.getEntry("BaselineTarget").setDouble(old.chosen);
+        feed.out.getEntry("Clock").setDouble(ticks*LiveSim.DT);
+        if(clock()!=model){
+            double[] a=old.traffic.poses(old.elapsed);
+            feed.publish("Opponents",a);
+            feed.publish("CrossingWest",Arrays.copyOfRange(a,0,3));
+            feed.publish("CrossingEast",Arrays.copyOfRange(a,3,6));
+        }
+        if(lastBaseline!=old.path){
+            lastBaseline=old.path;
+            feed.publish("BaselineRoute",old.path);
+        }
+        if(lastModel!=model.path){
+            lastModel=model.path;
+            feed.publish("Next",preview(model.decision==null?null:model.decision.best().second()));
+            feed.out.getEntry("Branches").setString(explain(model));
+        }
+        feed.nt.flush();
+    }
+    static void heading(Graphics2D g,LiveSim s,int y,String name,Color color){
+        g.setColor(Display.BACK);g.fillRect(0,y,720,34);
+        g.setFont(new Font("SansSerif",Font.BOLD,16));g.setColor(color);
+        g.drawString(name,14,y+23);
+        g.setColor(Display.INK);
+        g.drawString(Display.fmt("%d / %d FUEL",s.intake.collected,s.intake.serial),222,y+23);
+        g.drawString(s.status,365,y+23);
+        g.drawString(Display.fmt("%.2f s",s.elapsed),635,y+23);
+    }
+    static final int HEIGHT=2*(Display.HEIGHT+34)+40;
+    void draw(Graphics graphics,int w,int h){
+        var g=(Graphics2D)graphics.create();
+        g.scale(w/720.,h/(double)HEIGHT);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        int row=0;
+        for(var s:List.of(model,old)){
+            var c=(Graphics2D)g.create(0,row+34,720,Display.HEIGHT);
+            c.translate(0,-Display.TOP);
+            display.draw(c,s,720,Display.HEIGHT+Display.TOP+Display.BOTTOM);
+            c.dispose();
+            heading(g,s,row,s==model?"World model":"Original selector",s==model?Display.MINT:Color.ORANGE);
+            row+=Display.HEIGHT+34;
+        }
+        g.setColor(Display.BACK);g.fillRect(0,row,720,40);
+        g.setColor(Display.DIM);g.setFont(new Font("SansSerif",Font.BOLD,13));
+        g.drawString("SEED "+model.seed,14,row+24);
+        String msg=explain(model);
+        if(model.decision!=null){
+            var f=model.decision.best();
+            msg=Display.fmt("Target #%d    •    %.2f expected    •    %s    •    %.2f FUEL/s",f.first().id(),
+                    f.first().forecast().estimate,f.second()==null?"Final candidate":"Then #"+f.second().id()+" (tentative)",f.score());
+        }else if(ended()&&model.intake.balls.isEmpty()&&old.intake.balls.isEmpty()){
+            double lead=old.elapsed-model.elapsed;
+            msg=Math.abs(lead)<.001?"Tie":Display.fmt("%s finished %.2f s earlier",lead>0?"World model":"Original selector",Math.abs(lead));
+        }
+        g.drawString(msg,158,row+24);
+        g.dispose();
+    }
+
+    static void show(String[] args)throws Exception{
+        var race=new CompareView(args.length>1?Long.parseLong(args[1]):8107,true);
+        var feed=new LiveSim.Feed();
+        Runtime.getRuntime().addShutdownHook(new Thread(feed::close));
+        SwingUtilities.invokeLater(()->{
+            var frame=new JFrame("1086   /   Model vs original   ·   Desktop only");
+            frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+            var fields=new JPanel(){
+                protected void paintComponent(Graphics g){race.draw(g,getWidth(),getHeight());}
+            };
+            int h=Math.min(HEIGHT,Math.max(420,Toolkit.getDefaultToolkit().getScreenSize().height-170));
+            fields.setPreferredSize(new Dimension(720*h/HEIGHT,h));
+            var run=new JButton("Run");
+            var reset=new JButton("Reset");
+            var next=new JButton("New field");
+            var seed=new JSpinner(new SpinnerNumberModel((int)race.model.seed,0,100000000,1));
+            var controls=new JPanel();
+            controls.add(run);controls.add(reset);controls.add(next);controls.add(new JLabel("Seed"));controls.add(seed);
+            run.addActionListener(e->{
+                if(race.ended()){race.reset(race.model.seed);race.paused=false;}
+                else race.paused=!race.paused;
+            });
+            reset.addActionListener(e->{race.reset(race.model.seed);race.paused=true;});
+            seed.addChangeListener(e->{race.reset(((Number)seed.getValue()).longValue());race.paused=true;});
+            next.addActionListener(e->{seed.setValue(((Number)seed.getValue()).intValue()+1);race.paused=false;});
+            frame.add(controls,BorderLayout.NORTH);frame.add(fields);
+            frame.pack();frame.setLocation(12,50);frame.setVisible(true);
+            new javax.swing.Timer(20,e->{
+                if(!race.paused)race.advance();
+                race.send(feed);
+                run.setText(race.ended()?"Replay":race.paused?"Run":"Pause");
+                fields.repaint();
+            }).start();
+        });
+    }
+}

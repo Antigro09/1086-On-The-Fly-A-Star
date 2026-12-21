@@ -39,7 +39,10 @@ public final class LiveSim {
     SwerveTrajectory route;
     double[] path={}, obstacles={};
     static Vec2 point(double x,double y){return new Vec2(x,y);}
-    LiveSim(){reset();}
+    boolean learned,geometric;
+    Rollout.Decision decision;
+    LiveSim(){this(true);}
+    LiveSim(boolean initialize){if(initialize)reset();}
     void reset(){start(seed,false,false);}
     void start(long nextSeed,boolean auto,boolean opponents){
         seed=nextSeed;
@@ -52,7 +55,7 @@ public final class LiveSim {
         edit();
     }
     void edit(){
-        dirty=true;done=false;route=null;action=null;wait=0;path=new double[0];status="Planning";braking=false;
+        decision=null;dirty=true;done=false;route=null;action=null;wait=0;path=new double[0];status="Planning";braking=false;
     }
     List<Obstacle> map(){
         var list=new ArrayList<Obstacle>();
@@ -148,7 +151,18 @@ public final class LiveSim {
         status="No route";
         if(fuel)select(map,start);
         else route=direct(new Pose2(goal,0),map,start);
+        int previousHolds=holds, previousDetours=detours;
         if(route!=null)schedule(map,start);
+        if(fuel&&learned&&Approach.weights!=null&&!intake.balls.isEmpty()){
+            decision=new Rollout(this,map,start).choose(detours>previousDetours);
+            if(decision!=null){
+                var best=decision.best().first();
+                route=best.route();goal=best.goal().position();chosen=best.id();
+                action=best.forecast();patch=action.patch;wait=action.delay;
+                holds=previousHolds+(wait>0?1:0);
+                detours=previousDetours+(best.detour()?1:0);
+            }
+        }
         ms=(System.nanoTime()-start)/1e6;
         if(route==null){
             chosen=-1;
@@ -156,7 +170,7 @@ public final class LiveSim {
             if(fuel&&intake.balls.isEmpty()){status="Collected all";done=true;}
             return;
         }
-        if(fuel)action=new Approach(route,intake,plans,chosen,patch,wait);
+        if(fuel&&action==null)action=new Approach(route,intake,plans,chosen,patch,wait);
         int n=Math.max(2,(int)Math.ceil(route.duration()/.04)+1);
         path=new double[n*3];
         for(int i=0;i<n;i++){
@@ -346,12 +360,15 @@ public final class LiveSim {
         }
     }
     public static void main(String[] args)throws Exception{
-        if(Arrays.asList(args).contains("--test")){test();Batch.test();return;}
+        if(args.length>0&&args[0].equals("--versus")){CompareView.show(args);return;}
+        if(args.length>0&&args[0].equals("--record")){RaceLog.export(args);return;}
+        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();return;}
+        if(args.length>0&&args[0].equals("--compare")){Comparison.batch(args);return;}
         if(args.length>0&&args[0].equals("--batch")){Batch.run(args);return;}
         if(args.length>0&&args[0].equals("--replay")){Batch.replay(args);return;}
         var feed=new Feed();
         Runtime.getRuntime().addShutdownHook(new Thread(feed::close));
-        var s=new LiveSim();s.start(1086,true,true);s.paused=!Arrays.asList(args).contains("--demo");
+        var s=new LiveSim();s.learned=Approach.weights!=null;s.start(1086,true,true);s.paused=!Arrays.asList(args).contains("--demo");
         var editor=new Editor(s);
         SwingUtilities.invokeLater(()->{
             var frame=new JFrame("1086   /   Live A*   ·   Desktop only");
@@ -362,6 +379,9 @@ public final class LiveSim {
             var shuffle=new JButton("New field");
             var mode=new JCheckBox("Auto FUEL",true);
             var bots=new JCheckBox("Traffic",true);
+            var policy=new JCheckBox("World model",s.learned);
+            policy.setEnabled(Approach.weights!=null);
+            policy.addActionListener(e->{s.learned=policy.isSelected();s.chosen=-1;s.edit();});
             var hint=new JLabel(" ",SwingConstants.CENTER);
             play.addActionListener(e->{
                 if(s.done)s.start(s.seed,s.fuel,bots.isSelected());
@@ -375,7 +395,7 @@ public final class LiveSim {
                 s.edit();
             });
             bots.addActionListener(e->{s.traffic=new Traffic(s.seed,bots.isSelected());s.edit();});
-            controls.add(play);controls.add(reset);controls.add(shuffle);controls.add(mode);controls.add(bots);
+            controls.add(play);controls.add(reset);controls.add(shuffle);controls.add(mode);controls.add(bots);controls.add(policy);
             frame.add(controls,BorderLayout.NORTH);frame.add(editor);
             frame.add(hint,BorderLayout.SOUTH);frame.pack();frame.setLocation(8,55);frame.setVisible(true);
             new javax.swing.Timer(20,e->{

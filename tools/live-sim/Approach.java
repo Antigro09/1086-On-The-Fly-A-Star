@@ -12,11 +12,15 @@ final class Approach {
     static final String HEADER="seed,plan,ball,anchor,patch,delay,duration,near,lateral,forward,speed,turn,end,picked";
     static final double[] weights=load();
     final Map<Integer,double[]> inputs=new LinkedHashMap<>();
+    final Map<Integer,Double> probabilities=new LinkedHashMap<>();
     final int anchor,patch,plan;
     final double delay,duration;
     final double estimate;
 
     Approach(SwerveTrajectory route,Pickup field,int plan,int anchor,int patch,double delay){
+        this(route,field,plan,anchor,patch,delay,false);
+    }
+    Approach(SwerveTrajectory route,Pickup field,int plan,int anchor,int patch,double delay,boolean geometric){
         this.plan=plan;this.anchor=anchor;this.patch=patch;this.delay=delay;
         duration=route.duration();
         // Predict from the proposed trajectory, never the executed follower or post-action pose.
@@ -37,7 +41,11 @@ final class Approach {
                 f[5]=distance;
             }
             inputs.put(entry.getKey(),f);
-            if(weights!=null)total+=predict(f);
+            if(weights!=null){
+                double chance=geometric?(Math.abs(f[2])<=.12&&f[1]<=.345?1.:0.):predict(f);
+                probabilities.put(entry.getKey(),chance);
+                total+=chance;
+            }
         }
         estimate=weights==null?-1:total;
     }
@@ -63,14 +71,20 @@ final class Approach {
             return w;
         }catch(IOException|NumberFormatException bad){return null;}
     }
-    static double predict(double[] f){
-        double out=weights[weights.length-1];
+    static double[] hidden(double[] f){
+        double[] values=new double[HIDDEN];
         for(int j=0;j<HIDDEN;j++){
             int base=j*(INPUTS+1);
             double a=weights[base+INPUTS];
             for(int i=0;i<INPUTS;i++)a+=weights[base+i]*f[i];
-            out+=weights[HIDDEN*(INPUTS+1)+j]*Math.tanh(a);
+            values[j]=Math.tanh(a);
         }
+        return values;
+    }
+    static double predict(double[] f){
+        double out=weights[weights.length-1];
+        double[] values=hidden(f);
+        for(int j=0;j<HIDDEN;j++)out+=weights[HIDDEN*(INPUTS+1)+j]*values[j];
         return 1/(1+Math.exp(-out));
     }
 }
