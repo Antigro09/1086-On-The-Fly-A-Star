@@ -15,7 +15,7 @@ final class Evasion {
         var estimate=(Roaming.Estimate)s.traffic;
         double min=100;
         for(int i=0;i<2;i++){
-            double margin=adaptive?estimate.margin(i,s.elapsed+dt):.13;
+            double margin=s.escape!=null&&s.escape.selective?Escape.reserve(estimate,i,s.elapsed,dt,pos):adaptive?estimate.margin(i,s.elapsed+dt):.13;
             min=Math.min(min,pos.subtract(estimate.at(i,s.elapsed+dt)).norm()-Traffic.CONTACT-margin);
         }
         return min;
@@ -24,16 +24,20 @@ final class Evasion {
         boolean flexible=s.traffic instanceof TurnEstimate;
         boolean escaping=steering!=null;
         steering=null;
-        if(s.stress.recovering())return;
+        if(s.stress.recovering()){
+            if(s.escape==null||!s.escape.walls||s.stress.retreatClear(s))return;
+            s.stress.cancelRetreat(s);
+        }
         var start=s.pose().position();
         var v=point(s.vx,s.vy);
         double speed=v.norm(),stopTime=speed/A;
-        double drive=100,stop=100;
+        double drive=100,stop=100,nearStop=100;
         boolean stale=s.stress.stale(s.elapsed);
         for(double dt=.04;dt<=Math.max(adaptive?1.02:.88,stopTime+.18);dt+=.06){
             var brake=start.add(v.scale(stopTime<1e-8?0:dt<stopTime?dt*(1-.5*dt/stopTime):.5*stopTime));
             double braked=gap(s,brake,dt);
             stop=Math.min(stop,braked);
+            if(dt<=Math.max(.50,stopTime+.12))nearStop=Math.min(nearStop,braked);
             if(s.route==null)drive=stop;
             else{
                 var q=s.route.sample(s.t+Math.max(0,dt-s.wait));
@@ -53,8 +57,14 @@ final class Evasion {
         var map=s.map();
         var arena=s.arena(map);
         boolean room=FuelPlanner.clear(arena,start,start.add(v.scale(.5*stopTime)),map,1);
-        if(adaptive&&!stale&&stop<0&&drive<0){
+        // Prefer braking for marginal, distant conflicts. Re-evaluate
+        // after every step and never wait for a second vote on imminent risk.
+        boolean marginal=s.escape!=null&&s.escape.selective&&!escaping&&room
+                &&stop>-.14&&nearStop>.08;
+        if(adaptive&&!stale&&!marginal&&stop<0&&drive<0){
+            boolean spaceAware=s.escape!=null&&s.escape.selective;
             double best=Math.max(stop,drive);
+            if(spaceAware)best-=Escape.pocket(start.add(v.scale(.5*stopTime)),map);
             for(int k=0;k<16;k++)for(int burst:flexible?FLEX:BURSTS){
                 var dir=FuelPlanner.unit(k*Math.PI/8);
                 // Keep an executable full brake from the very next 20 ms pose.
@@ -80,7 +90,9 @@ final class Evasion {
                     p=q;vel=u;
                 }
                 if(flexible)min+=space;
-                if(min>best&&FuelPlanner.clear(arena,p,p.add(vel.scale(.5*vel.norm()/A)),map,1)){
+                var destination=p.add(vel.scale(.5*vel.norm()/A));
+                if(spaceAware)min-=Escape.pocket(destination,map);
+                if(min>best&&FuelPlanner.clear(arena,p,destination,map,1)){
                     best=min;steering=step;
                 }
             }

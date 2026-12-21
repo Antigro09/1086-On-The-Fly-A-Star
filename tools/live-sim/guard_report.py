@@ -10,21 +10,23 @@ import sys
 def report(paired, audit, policy):
     with Path(paired).open() as f:
         trials = list(csv.DictReader(f))
+    a,b=("v4","v5") if any(r["policy"]=="v5" for r in trials) else ("v3","v4")
     by_version = {name: {int(r["seed"]): r for r in trials if r["policy"] == name}
-                  for name in ("v3", "v4")}
-    if by_version["v3"].keys() != by_version["v4"].keys() or not by_version["v3"]:
+                  for name in (a,b)}
+    if by_version[a].keys() != by_version[b].keys() or not by_version[a]:
         raise ValueError("unpaired seeds")
     old, new = [{s for s, row in rows.items() if int(row["stops"])}
                 for rows in by_version.values()]
     with Path(audit).open() as f:
         rows = list(csv.DictReader(f))
     seeds = {int(r["seed"]) for r in rows}
-    if len(seeds) != len(rows) or seeds != {"v3": old, "v4": new}[policy]:
+    if len(seeds) != len(rows) or seeds != {a: old, b: new}[policy]:
         raise ValueError("incomplete guard replay")
     if any(r["time"] != by_version[policy][int(r["seed"])]["seconds"] for r in rows):
         raise ValueError("replayed stop time mismatch")
-    result = dict(audit=policy, trials=len(by_version["v3"]), v3_only=len(old-new),
-                  v4_only=len(new-old), both=len(old & new), events=len(rows))
+    result = dict(audit=policy, trials=len(by_version[a]), both=len(old & new), events=len(rows))
+    result[a+"_only"]=len(old-new)
+    result[b+"_only"]=len(new-old)
     if not rows:
         return result
     def above(k, threshold):

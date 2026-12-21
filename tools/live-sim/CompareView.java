@@ -11,7 +11,7 @@ final class CompareView {
     final Display display;
     final PickupNet updated;
     boolean paused=true;
-    final boolean free,v4;
+    final boolean free,v4,v5;
     final Readback readback=new Readback();
     int ticks;
     CompareView(long seed,boolean graphics,boolean stress)throws Exception{
@@ -21,6 +21,10 @@ final class CompareView {
         this(seed,graphics,stress,free,false);
     }
     CompareView(long seed,boolean graphics,boolean stress,boolean free,boolean v4)throws Exception{
+        this(seed,graphics,stress,free,v4,false);
+    }
+    CompareView(long seed,boolean graphics,boolean stress,boolean free,boolean v4,boolean v5)throws Exception{
+        this.v5=v5;
         this.v4=v4;
         this.free=free;
         updated=stress||free?PickupNet.bundled():null;
@@ -32,7 +36,8 @@ final class CompareView {
         ticks=0;
         model.learned=true;
         for(var s:List.of(model,old)){
-            if(v4&&s==model)s.experiment(seed,updated,true,true);
+            if(v5&&s==model)s.fifth(seed,updated,true,true,true);
+            else if(v5||(v4&&s==model))s.experiment(seed,updated,true,true);
             else if(free)s.roaming(seed,v4||s==model,updated);
             else if(updated!=null)s.challenge(seed,s==model,s==model?updated:null);
             else s.start(seed,true,true);
@@ -73,6 +78,23 @@ final class CompareView {
                 f.extra(),f.score()));
         return text.toString();
     }
+    void exitData(java.util.function.ObjDoubleConsumer<String> number,java.util.function.BiConsumer<String,double[]> poses){
+        var e=model.escape;
+        var check=model.decision==null?Escape.OFF:e.selected;
+        number.accept("CheckedExits",check.exits());
+        number.accept("ExitPenaltyS",check.extraSeconds());
+        number.accept("RejectedLegs",e.rejected);
+        number.accept("ScreenedLegs",e.screened);
+        number.accept("RerankedPlans",e.reranked);
+        number.accept("EdgePlans",e.wallApproaches);
+        number.accept("RecoveryInterruptions",e.interruptions);
+        number.accept("Recovering",model.stress.recovering()?1:0);
+        number.accept("BaselineRecovering",old.stress.recovering()?1:0);
+        number.accept("BaselineDodges",old.stress.avoid.dodges);
+        number.accept("Evading",model.stress.avoid.steering!=null?1:0);
+        number.accept("BaselineEvading",old.stress.avoid.steering!=null?1:0);
+        poses.accept("ExitPath",check.exit()==null?new double[0]:LiveSim.poses(List.of(check.brake(),check.exit())));
+    }
     private double[] lastModel,lastBaseline;
     void send(LiveSim.Feed feed){
         model.paused=paused;
@@ -89,6 +111,7 @@ final class CompareView {
             feed.publish("Tracks",LiveSim.poses(model.observed().balls.values()));
             feed.publish("PredictedOpponents",model.traffic.poses(model.elapsed+.55));
         }
+        if(v5)exitData((name,v)->feed.out.getEntry(name).setDouble(v),feed::publish);
         if(free)readback.send(model,(name,v)->feed.out.getEntry(name).setDouble(v),feed::publish);
         feed.out.getEntry("Clock").setDouble(ticks*LiveSim.DT);
         if(clock()!=model){
@@ -128,12 +151,16 @@ final class CompareView {
             c.translate(0,-Display.TOP);
             display.draw(c,s,720,Display.HEIGHT+Display.TOP+Display.BOTTOM);
             c.dispose();
-            String label=v4?(s==model?"V4   /   Contact forecast":"V3   /   Motion memory"):free?(s==model?"V3   /   Motion memory":"V2   /   Static targets"):updated!=null?(s==model?"V2   /   Adaptive":"V1   /   Previous"):(s==model?"World model":"Original selector");
+            String label=v5?(s==model?"V5   /   Escape routes":"V4   /   Contact forecast"):v4?(s==model?"V4   /   Contact forecast":"V3   /   Motion memory"):free?(s==model?"V3   /   Motion memory":"V2   /   Static targets"):updated!=null?(s==model?"V2   /   Adaptive":"V1   /   Previous"):(s==model?"World model":"Original selector");
             heading(g,s,row,label,s==model?Display.MINT:Color.ORANGE);
             if(updated!=null){
                 g.setColor(new Color(12,20,34,230));g.fillRoundRect(9,row+42,369,23,10,10);
                 g.setColor(Display.INK);g.setFont(new Font("SansSerif",Font.BOLD,12));
-                g.drawString(Display.fmt("Frame misses  %d    •    Deflections  %d    •    Brakes  %d",
+                if(v5){
+                    String detail=s==old?"Previous policy":s.decision==null?"Checking traffic":
+                        s.escape.selected.exits()+" exits    •    "+Display.fmt("%.2f s risk",s.escape.selected.extraSeconds());
+                    g.drawString(Display.fmt("Dodges  %d    •    Brakes  %d    •    %s",s.stress.avoid.dodges,s.stress.brakes,detail),17,row+58);
+                }else g.drawString(Display.fmt("Frame misses  %d    •    Deflections  %d    •    Brakes  %d",
                         s.stress.sensor.lastFrameMisses,s.stress.roller.rejected,s.stress.brakes),17,row+58);
             }
             row+=Display.HEIGHT+34;
@@ -151,7 +178,7 @@ final class CompareView {
             msg=Math.abs(lead)<.001?"Tie":Display.fmt("%s finished %.2f s earlier",lead>0?"World model":"Original selector",Math.abs(lead));
         }
         if(updated!=null && ended()){
-            msg=Display.fmt(v4?"Final    •    V4   %d / %d    •    V3   %d / %d    •    %s":free?"Final    •    V3   %d / %d    •    V2   %d / %d    •    %s":"Final    •    V2   %d / %d    •    V1   %d / %d    •    %s",model.intake.collected,
+            msg=Display.fmt(v5?"Final    •    V5   %d / %d    •    V4   %d / %d    •    %s":v4?"Final    •    V4   %d / %d    •    V3   %d / %d    •    %s":free?"Final    •    V3   %d / %d    •    V2   %d / %d    •    %s":"Final    •    V2   %d / %d    •    V1   %d / %d    •    %s",model.intake.collected,
                 model.intake.serial,old.intake.collected,old.intake.serial,ticks>=3000?"Time limit":"Run ended");
         }
         g.drawString(msg,158,row+24);
@@ -160,12 +187,13 @@ final class CompareView {
 
     static void show(String[] args)throws Exception{
         boolean stress=args[0].equals("--stress");
-        boolean v4=args[0].equals("--v4");
-        var race=new CompareView(args.length>1?Long.parseLong(args[1]):8107,true,stress,v4||args[0].equals("--free"),v4);
+        boolean v5=args[0].equals("--v5");
+        boolean v4=v5||args[0].equals("--v4");
+        var race=new CompareView(args.length>1?Long.parseLong(args[1]):8107,true,stress,v4||args[0].equals("--free"),v4,v5);
         var feed=new LiveSim.Feed();
         Runtime.getRuntime().addShutdownHook(new Thread(feed::close));
         SwingUtilities.invokeLater(()->{
-            var frame=new JFrame(v4?"1086   /   V4 vs V3   ·   Forecasts and traffic   ·   Desktop only":race.free?"1086   /   V3 vs V2   ·   Free motion   ·   Desktop only":stress?"1086   /   Uncertain crossings   ·   Desktop only":"1086   /   Model vs original   ·   Desktop only");
+            var frame=new JFrame(v5?"1086   /   V5 vs V4   ·   Escape routes   ·   Desktop only":v4?"1086   /   V4 vs V3   ·   Forecasts and traffic   ·   Desktop only":race.free?"1086   /   V3 vs V2   ·   Free motion   ·   Desktop only":stress?"1086   /   Uncertain crossings   ·   Desktop only":"1086   /   Model vs original   ·   Desktop only");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             var fields=new JPanel(){
                 protected void paintComponent(Graphics g){race.draw(g,getWidth(),getHeight());}

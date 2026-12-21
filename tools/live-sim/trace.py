@@ -14,7 +14,7 @@ def read(path):
             b = step["branches"].setdefault(int(r["rank"]), dict(
                 id=int(r["target"]), nxt=int(r["next"]), expected=r["expected"], delay=r["delay"],
                 seconds=r["delay"]+r["drive"], extra=r["extra"], second=r["second_drive"]+r["second_wait"],
-                score=r["score"], balls={}))
+                score=r["score"], exits=r.get("exits"), penalty=r.get("exit_penalty_s",0), balls={}))
             b["balls"][int(r["ball"])] = dict(
                 p=r["probability"], x=[r[k] for k in ("near","lateral","forward","speed","turn","end",
                     "closing","slip","dwell","neighbors","age","scatter") if k in r],
@@ -24,7 +24,7 @@ def read(path):
         step["branches"] = [step["branches"][i] for i in sorted(step["branches"])]
         for b in step["branches"]:
             total = sum(item["p"] for item in b["balls"].values())
-            time = b["seconds"]+.18+(.55*(b["second"]+.18) if b["nxt"]>0 else 0)
+            time = b["seconds"]+.18+b["penalty"]+(.55*(b["second"]+.18) if b["nxt"]>0 else 0)
             if not isclose(total,b["expected"],abs_tol=1e-7) or not isclose(
                     (total+.55*b["extra"])/time,b["score"],abs_tol=1e-7):
                 raise ValueError("trace totals did not match")

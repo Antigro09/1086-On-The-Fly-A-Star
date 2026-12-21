@@ -29,7 +29,7 @@ final class GuardAudit {
             return;
         }
         var f=frames.getLast();var past=frames.getFirst();
-        if(expected>=0&&Math.abs(expected-f.time)>.001)throw new AssertionError("time changed "+s.seed);
+        if(expected>=0&&Math.abs(expected-f.time)>.001)throw new AssertionError("time changed "+s.seed+" expected "+expected+" observed "+f.time);
         Traffic bots=s.actual();
         int id=0;
         if(bots.at(1,f.time+DT).subtract(f.p).norm()<bots.at(0,f.time+DT).subtract(f.p).norm())id=1;
@@ -64,9 +64,10 @@ final class GuardAudit {
                 var c=row.split(",");
                 if(!c[1].equals(args[3])||!c[13].equals("1"))continue;
                 var s=new LiveSim();
-                if(args[3].equals("v4"))s.experiment(Long.parseLong(c[0]),net,true,true);
+                if(args[3].equals("v5"))s.fifth(Long.parseLong(c[0]),net,true,true,true);
+                else if(args[3].equals("v4"))s.experiment(Long.parseLong(c[0]),net,true,true);
                 else if(args[3].equals("v3"))s.roaming(Long.parseLong(c[0]),true,net);
-                else throw new IllegalArgumentException("use v3 or v4");
+                else throw new IllegalArgumentException("use v3, v4 or v5");
                 audit(writer,s,Double.parseDouble(c[7]));
             }
             if(writer.checkError())throw new IOException("guard audit failed");

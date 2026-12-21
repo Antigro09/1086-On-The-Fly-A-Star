@@ -25,6 +25,11 @@ public final class LiveSim {
     final SwerveFollower follower=new SwerveFollower(model);
     final ArrayList<Vec2> blocks=new ArrayList<>();
     final Pickup intake=new Pickup();
+    Escape escape;
+    void fifth(long seed,PickupNet net,boolean preflight,boolean selective,boolean walls){
+        experiment(seed,net,true,true);
+        escape=new Escape(preflight,selective,walls);
+    }
     Stress stress;
     PickupNet net;
     Pickup observed(){return stress==null?intake:stress.sensor.tracks;}
@@ -70,7 +75,7 @@ public final class LiveSim {
     LiveSim(boolean initialize){if(initialize)reset();}
     void reset(){start(seed,false,false);}
     void start(long nextSeed,boolean auto,boolean opponents){
-        stress=null;net=null;seed=nextSeed;
+        stress=null;net=null;escape=null;seed=nextSeed;
         traffic=new Traffic(seed,opponents);
         blocks.clear();blocks.addAll(List.of(point(4.62,4.035),point(11.92,4.035),point(8.27,5.4)));
         intake.layout(seed,arena(map()));
@@ -100,11 +105,20 @@ public final class LiveSim {
     Velocity2 velocity(){return new Velocity2(point(vx,vy),omega);}
     boolean moving(){return Math.hypot(vx,vy)>.001||Math.abs(omega)>.001;}
 
+    double tolerance(Pose2 dest,List<Obstacle> map){
+        if(escape==null||!escape.walls)return .065;
+        // A* includes the requested goal tolerance in its terminal sweep.
+        // Require precision at the edge and honor it in the follower too.
+        var p=dest.position();
+        var a=arena(map);
+        double near=Math.min(Math.min(p.x(),W-p.x()),Math.min(p.y(),H-p.y()));
+        return near<a.margin()+.105||!FuelPlanner.clear(a,p,p,map,1,.105)?.002:.065;
+    }
     SwerveTrajectory direct(Pose2 dest,List<Obstacle> map,long start){
         var opt=FuelPlanner.options(arena(map));
         var backend=new AStarPlannerBackend(opt,System::nanoTime,()->1L);
         var request=new Request("desktop-"+plans,"goal",1,1,1,field,pose(),velocity(),
-            new Goal(dest,.065,.1,.08),body,
+            new Goal(dest,tolerance(dest,map),.1,.08),body,
             new Constraints(model.maxSpeed(),model.maxAcceleration(),model.maxOmega()),
             bounds,map,1,110001,new SearchBudget(start,budget),()->false);
         var result=backend.plan(request);
@@ -116,6 +130,7 @@ public final class LiveSim {
     void recover(List<Obstacle> map,List<FuelPlanner.Target> targets,long start){
         targets.sort(Comparator.comparingDouble(p->pose().toRobot(p.center()).norm()));
         for(var target:targets){
+            if(escape!=null&&escape.walls&&escape.edge(this,target,map,start))return;
             double base=FuelPlanner.heading(target.center().subtract(pose().position()));
             for(int k:new int[]{2,-2,4,-4,6,-6,8}){
                 if(System.nanoTime()-start>=budget)return;
@@ -175,6 +190,14 @@ public final class LiveSim {
         var map=map();
         obstacles=poses(blocks);
         status="No route";
+        if(escape!=null){
+            escape.selected=Escape.OFF;
+            if(escape.walls&&!moving()&&!Stress.canResume(this,pose().position())){
+                stress.resume(this);
+                if(!stress.recovering())status="Wait for exit";
+                ms=(System.nanoTime()-start)/1e6;return;
+            }
+        }
         if(stress!=null&&(observed().balls.isEmpty()||stress.stale(elapsed))){
             status="Reacquiring";chosen=-1;ms=(System.nanoTime()-start)/1e6;return;
         }
@@ -184,6 +207,9 @@ public final class LiveSim {
         if(route!=null)schedule(map,start);
         if(fuel&&learned&&Approach.weights!=null&&!observed().balls.isEmpty()){
             decision=new Rollout(this,map,start).choose(detours>previousDetours);
+            if(escape!=null&&escape.preflight&&decision==null&&route!=null){
+                route=null;wait=0;action=null;path=new double[0];status="No checked exit";
+            }
             if(decision!=null){
                 var best=decision.best().first();
                 route=best.route();goal=best.goal().position();chosen=best.id();
@@ -230,7 +256,8 @@ public final class LiveSim {
                 vx=cmd.vx();vy=cmd.vy();omega=cmd.omega();t+=DT;
                 if(t>=route.duration()&&Math.hypot(vx,vy)<.025&&Math.abs(omega)<.03){
                     var dest=route.sample(route.duration());
-                    if(Math.hypot(dest.x()-x,dest.y()-y)<.065 &&
+                    double epsilon=escape==null?.065:tolerance(new Pose2(goal,dest.headingRadians()),map());
+                    if(Math.hypot(dest.x()-x,dest.y()-y)<epsilon &&
                             Math.abs(org.frcworldstate.core.Geometry.angle(dest.headingRadians()-yaw))<.10){
                         arrived=true;vx=vy=omega=0;
                     }
@@ -404,12 +431,13 @@ public final class LiveSim {
         }
     }
     public static void main(String[] args)throws Exception{
+        if(args.length>0&&List.of("--v5","--v5-record","--guards").contains(args[0]))Comparison.warmUp();
         if(args.length>0&&args[0].equals("--guards")){GuardAudit.run(args);return;}
         if(args.length>0&&List.of("--accuracy","--accuracy4").contains(args[0])){Accuracy.run(args);return;}
-        if(args.length>0&&List.of("--versus","--stress","--free","--v4").contains(args[0])){CompareView.show(args);return;}
-        if(args.length>0&&List.of("--record","--stress-record","--free-record","--v4-record").contains(args[0])){RaceLog.export(args);return;}
-        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();StressTest.run();FreeTest.run();ForecastTest.run();return;}
-        if(args.length>0&&List.of("--compare","--samples","--stress-test","--free-test","--v4-test").contains(args[0])){Comparison.batch(args);return;}
+        if(args.length>0&&List.of("--versus","--stress","--free","--v4","--v5").contains(args[0])){CompareView.show(args);return;}
+        if(args.length>0&&List.of("--record","--stress-record","--free-record","--v4-record","--v5-record").contains(args[0])){RaceLog.export(args);return;}
+        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();StressTest.run();FreeTest.run();ForecastTest.run();EscapeTest.run();return;}
+        if(args.length>0&&List.of("--compare","--samples","--stress-test","--free-test","--v4-test","--v5-test").contains(args[0])){Comparison.batch(args);return;}
         if(args.length>0&&args[0].equals("--batch")){Batch.run(args);return;}
         if(args.length>0&&args[0].equals("--replay")){Batch.replay(args);return;}
         var feed=new Feed();

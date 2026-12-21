@@ -1,0 +1,25 @@
+{
+  "audit": "v5",
+  "trials": 200,
+  "both": 16,
+  "events": 42,
+  "v4_only": 14,
+  "v5_only": 26,
+  "guard": {
+    "Traffic guard": 42
+  },
+  "prior_action": {
+    "evade": 40,
+    "brake": 2
+  },
+  "median_error_320_m": 0.2914,
+  "error_over_30cm": 19,
+  "forecast_gap_over_46cm": 14,
+  "opponent_closing_faster": 37,
+  "own_moving_away": 19,
+  "stale_during_window": 4,
+  "peak_dv_over_1_mps": 1,
+  "four_or_more_blocked": 15,
+  "evading_at_least_10_samples": 37,
+  "after_15s": 30
+}

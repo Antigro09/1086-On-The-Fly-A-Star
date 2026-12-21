@@ -51,6 +51,9 @@ final class Stress {
         out.accept(prefix+"Braking",s.braking?1:0);
     }
     static boolean canResume(LiveSim s,Vec2 end){
+        return canResumeAt(s,end)&&FuelPlanner.clear(s.arena(s.map()),s.pose().position(),end,s.map(),1);
+    }
+    static boolean canResumeAt(LiveSim s,Vec2 end){
         // The planner requests 4 cm more than the emergency referee. Keep another
         // 2 mm for the final partial braking interval and check the walls too.
         var map=s.map();
@@ -58,16 +61,41 @@ final class Stress {
         double reserve=FuelPlanner.options(arena).clearanceM()-arena.clearance()+.002;
         double pad=arena.margin()+reserve;
         return end.x()>=pad && end.x()<=LiveSim.W-pad && end.y()>=pad && end.y()<=LiveSim.H-pad
-                && FuelPlanner.clear(arena,s.pose().position(),end,map,1)
                 && FuelPlanner.clear(arena,end,end,map,1,reserve);
     }
     // A valid emergency stop can lie inside A*'s extra padding. Never skip braking
     // for that reason. From rest, step out of the padding on a checked short line.
+    // Replay the remaining triangular command, including each interval's
+    // simultaneous traffic motion. Only the current estimate is available.
+    private Vec2 command(int step){
+        double rate=4.*Math.min(step,STEPS-step)/(STEPS*STEPS*LiveSim.DT);
+        return retreat.scale(rate);
+    }
+    boolean retreatClear(LiveSim s){
+        if(stale(s.elapsed))return false;
+        var p=s.pose().position();
+        var vel=LiveSim.point(s.vx,s.vy);
+        var map=s.map();var arena=s.arena(map);
+        for(int j=retreatTick+1;j<=STEPS;j++){
+            var next=command(j);
+            var q=p.add(vel.add(next).scale(.5*LiveSim.DT));
+            double t=s.elapsed+(j-1-retreatTick)*LiveSim.DT;
+            if(!FuelPlanner.clear(arena,p,q,map,1)||!Escape.open(s.traffic,p,q,t,t+LiveSim.DT))return false;
+            p=q;vel=next;
+        }
+        return true;
+    }
+    void cancelRetreat(LiveSim s){
+        retreat=null;retreatTick=0;s.escape.interruptions++;
+        s.braking=s.moving();s.dirty=!s.braking;s.status="Interrupt wall recovery";
+    }
     void resume(LiveSim s){
         if(canResume(s,s.pose().position()))return;
+        boolean walls=s.escape!=null&&s.escape.walls;
+        if(walls&&stale(s.elapsed))return;
         double best=Double.NEGATIVE_INFINITY;
         for(int k=0;k<16;k++){
-            Vec2 delta=FuelPlanner.unit(k*Math.PI/8).scale(.09);
+            Vec2 delta=FuelPlanner.unit(k*Math.PI/8).scale(walls?.15:.09);
             Vec2 end=s.pose().position().add(delta);
             if(!canResume(s,end))continue;
             double clearance=Double.POSITIVE_INFINITY;
@@ -78,7 +106,17 @@ final class Stress {
                 clearance=Math.min(clearance,Math.abs(end.x()-lane));
                 clearance=Math.min(clearance,Math.abs(s.x-lane));
             }
-            if(clearance>Traffic.CONTACT+.04 && clearance>best){best=clearance;retreat=delta;}
+            if(walls){
+                // Prefer a move toward open space over a tangent to the wall.
+                double room=Math.min(Math.min(end.x(),LiveSim.W-end.x()),Math.min(end.y(),LiveSim.H-end.y()));
+                for(var b:s.map())room=Math.min(room,end.subtract(b.centerM()).norm()-b.radiusM());
+                if(clearance<Traffic.RESERVE)continue;
+                double value=room+.35*Math.min(3,clearance);
+                if(value<=best)continue;
+                var saved=retreat;retreat=delta;retreatTick=0;
+                if(retreatClear(s))best=value;
+                else retreat=saved;
+            }else if(clearance>Traffic.CONTACT+.04 && clearance>best){best=clearance;retreat=delta;}
         }
         if(retreat!=null){
             s.status="Clear planner margin";s.dirty=false;retreatTick=0;recoveries++;
@@ -86,7 +124,7 @@ final class Stress {
     }
     boolean recovering(){return retreat!=null;}
     void retreatStep(LiveSim s){
-        // Symmetric 0.48 s triangular velocity. Its trapezoidal integral is exactly 9 cm.
+        // Symmetric 0.48 s triangular velocity. It covers 15 cm in V5 and 9 cm in earlier versions.
         int step=++retreatTick;
         double rate=4.*Math.min(step,STEPS-step)/(STEPS*STEPS*LiveSim.DT);
         s.vx=retreat.x()*rate;s.vy=retreat.y()*rate;

@@ -13,7 +13,12 @@ final class Rollout {
         double seconds(){return forecast.delay+forecast.duration;}
         double chance(int ball){return forecast.probabilities.getOrDefault(ball,0.);}
     }
-    record Future(Leg first,Leg second,double extra,double score){}
+    record Future(Leg first,Leg second,double extra,double score,Escape.Check escape){
+        double rawRate(){
+            double time=first.seconds()+OVERHEAD+(second==null?0:DISCOUNT*(second.seconds()+OVERHEAD));
+            return (first.forecast.estimate+DISCOUNT*extra)/time;
+        }
+    }
     record Decision(int incumbent,List<Future> futures){
         Future best(){return futures.get(0);}
     }
@@ -87,7 +92,7 @@ final class Rollout {
             extra+=(1-first.chance(id))*next.chance(id);
         return extra;
     }
-    private Future expand(Leg leg){
+    private Future expand(Leg leg,Escape.Check check){
         Leg next=null;
         double gain=0,rate=0;
         int tested=0;
@@ -100,7 +105,7 @@ final class Rollout {
         }
         double utility=leg.forecast.estimate+DISCOUNT*gain;
         double time=leg.seconds()+OVERHEAD+(next==null?0:DISCOUNT*(next.seconds()+OVERHEAD));
-        return new Future(leg,next,gain,utility/time);
+        return new Future(leg,next,gain,utility/(time+check.extraSeconds()),check);
     }
 
     Decision choose(boolean incumbentDetour){
@@ -118,11 +123,20 @@ final class Rollout {
         }
         if(actions.isEmpty())return null;
         var results=new ArrayList<Future>();
-        for(var leg:actions)results.add(expand(leg));
+        for(var leg:actions){
+            var check=live.escape==null?Escape.OFF:live.escape.assess(live,map,leg);
+            if(!check.veto())results.add(expand(leg,check));
+        }
+        if(results.isEmpty())return null;
         // If a deadline cut off expansion, prefer the checked incumbent over
         // mixing complete two-step scores with arbitrarily truncated futures.
         if(!timeLeft() && live.route!=null)return null;
         results.sort(Comparator.comparingDouble(Future::score).reversed());
+        if(live.escape!=null){
+            var best=results.get(0);
+            if(results.stream().anyMatch(f->f.rawRate()>best.rawRate()))live.escape.reranked++;
+            live.escape.selected=best.escape;
+        }
         return new Decision(live.route==null?-1:live.chosen,List.copyOf(results));
     }
     static void test(){

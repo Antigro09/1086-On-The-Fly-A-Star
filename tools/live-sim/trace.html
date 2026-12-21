@@ -11,18 +11,18 @@ nav{padding:16px 0;border-bottom:1px solid #c9d2d2}label{font-weight:600}select{
 section{min-width:0}table{width:100%;border-collapse:collapse;font-size:14px;text-align:right}td,th{border-bottom:1px solid #ced7da;padding:7px 5px}td:first-child,th:first-child{text-align:left}td button{font-weight:600;min-width:80px}tr.active{background:#d2ebe5}tr.active button{background:#006c61;color:white}
 output{display:block;font-weight:bold;font-size:20px;color:#006c61;margin:8px 0}#pieces{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}#pieces button{font-size:13px;width:48px;background:linear-gradient(0deg,#ffdb74 var(--p),white var(--p));padding:6px 2px}#pieces .active{outline:2px solid #14293c;outline-offset:-2px}
 details{border-top:1px solid #bbc8ce;margin-top:20px;padding-top:13px}summary{font-weight:bold;cursor:pointer}code{color:#17364c;line-height:1.6}footer{padding-top:15px;font-size:13px;color:#496175}
-@media(max-width:800px){.grid{grid-template-columns:1fr}main{padding:16px}h1{font-size:26px}#summary{font-size:16px}.scroller{overflow:auto}svg{min-width:730px}}
+@media(max-width:950px){.grid{grid-template-columns:1fr}main{padding:16px}h1{font-size:26px}#summary{font-size:16px}.scroller{overflow:auto}svg{min-width:730px}}
 </style>
 <main><header><div><small>1086 &nbsp; / &nbsp; Autonomous · Desktop simulation</small><h1>Why this route?</h1></div><button id="play">Play decisions</button></header>
 <nav><label>Layout<select id="seed"></select></label><label>Decision<select id="step"></select></label><label>Ball<select id="piece"></select></label></nav>
 <div id="summary"></div><p id="motion"></p>
 <div class="scroller"><svg viewBox="0 0 1040 288" role="img" aria-label="Model architecture with route features, hidden activations, a probability per ball, a sum and a two-step route score"></svg></div>
 <div class="grid"><section><h2>Candidate futures</h2><p>Pick a row to inspect it. Rank 1 is selected. Traffic can interrupt it. The second target is tentative.</p>
-<div class="scroller"><table><thead><tr><th>First → next</th><th>Now</th><th>Extra</th><th>Wait</th><th>FUEL/s</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="scroller"><table><thead><tr><th>First → next</th><th>Now</th><th>Extra</th><th>Wait</th><th id="exits" hidden>Exits</th><th id="baseRate" hidden>Before</th><th>FUEL/s</th></tr></thead><tbody id="rows"></tbody></table></div>
 </section><section><h2 id="rank"></h2><p id="reason"></p><output id="score"></output><code id="math"></code><p>Gold fill shows each ball’s pickup probability on this approach. Choose a ball to inspect its inputs.</p><div id="pieces"></div></section></div>
 <details><summary>What the numbers mean</summary><p>Every 40 ms along a proposed route, the planner samples the robot pose. A point 0.47 m ahead of the robot center represents the intake. The first five features describe the closest sample to this ball. End distance uses the last sample. Lateral offset and turn rate are absolute. The network shares its parameters across all balls. In the stress test it also sees forward closing speed, sideways slip, time in the roller window, nearby balls, measurement age and position scatter.</p>
-<p>The hidden circles show the recorded tanh activations for the selected ball. Teal is positive and orange is negative. Each circle combines all inputs. No single hidden unit has an assigned meaning. The sigmoid output estimates one pickup probability. In V3 and V4 a wider uncertainty allowance lowers the estimate before scoring. Summing over the balls gives the expected count.</p>
-<p>For each second approach, only the expected remainder counts. Multiply each second probability by one minus its first probability, then sum. The planner weights the second action by 0.55 and adds 0.18 seconds of scoring overhead to each action. Wait is the first action’s traffic delay, already included in its time. The score is a ranking metric. The simulator advances only the winning first action, then measures actual pickups and plans again.</p></details>
+<p>The hidden circles show the recorded tanh activations for the selected ball. Teal is positive and orange is negative. Each circle combines all inputs. No single hidden unit has an assigned meaning. The sigmoid output estimates one pickup probability. In V3 through V5 a wider uncertainty allowance lowers the estimate before scoring. Summing over the balls gives the expected count.</p>
+<p>For each second approach, only the expected remainder counts. Multiply each second probability by one minus its first probability, then sum. The planner weights the second action by 0.55 and adds 0.18 seconds of scoring overhead to each action. Wait is the first action’s traffic delay, already included in its time. The V5 Before column shows weighted FUEL/s before the exit check. V5 adds a time penalty for tight exits or nearby opponents. This changes ranking only and adds no actual wait. The score is a ranking metric. The simulator advances only the winning first action, then measures actual pickups and plans again.</p></details>
 <footer>Recorded decisions · Desktop simulation · Forecasts can change after a missed pickup or a traffic stop · Timings rounded for display</footer></main>
 <script>
 const data=/*TRACE*/null;
@@ -32,6 +32,7 @@ const seeds=Object.keys(data);
 if(seeds.includes("8107"))seeds.reverse();
 seeds.forEach(k=>$('seed').add(opt(k,k)));
 const steps=()=>data[$('seed').value], step=()=>steps()[+$('step').value], branch=()=>step().branches[rank];
+const rawRate=f=>(f.expected+.55*f.extra)/(f.seconds+.18+(f.nxt>0 ? .55*(f.second+.18):0));
 function layout(){
  $('step').replaceChildren(...steps().map((d,i)=>opt(i,(i+1)+' / '+steps().length+'    ·    '+fmt(d.t)+' s')));
  select(0);
@@ -41,16 +42,24 @@ function select(r){
  $('piece').replaceChildren(...Object.keys(b.balls).map(i=>opt(i,'#'+i)));
  $('piece').value=b.id;
  $('summary').innerHTML='<b>Target #'+winner.id+'</b> selected from '+d.branches.length+' checked first approaches. The patch heuristic at this pose proposed '+(d.old>0?'#'+d.old:'no route')+'.';
+ const exits=winner.exits!=null;
+ $('exits').hidden=$('baseRate').hidden=!exits;
+ if(exits){
+  const best=d.branches.reduce((a,b)=>rawRate(b)>rawRate(a)?b:a);
+  if(best!==winner)$('summary').textContent='Target #'+best.id+' led before the exit check. Its '+best.exits+'/8 exits and '+fmt(best.penalty)+' s risk penalty put #'+winner.id+' ahead with '+winner.exits+'/8 exits.';
+ }
  $('rows').replaceChildren();
  d.branches.forEach((f,i)=>{
   let tr=document.createElement('tr');tr.className=i===rank?'active':'';
-  tr.innerHTML='<td><button>#'+f.id+' → '+(f.nxt>0?'#'+f.nxt:'end')+'</button></td><td>'+fmt(f.expected)+'</td><td>'+fmt(f.extra)+'</td><td>'+fmt(f.delay)+'s</td><td><b>'+fmt(f.score)+'</b></td>';
+  const check=exits?'<td>'+f.exits+'/8</td><td>'+rawRate(f).toFixed(3)+'</td>':'';
+  tr.innerHTML='<td><button>#'+f.id+' → '+(f.nxt>0?'#'+f.nxt:'end')+'</button></td><td>'+fmt(f.expected)+'</td><td>'+fmt(f.extra)+'</td><td>'+fmt(f.delay)+'s</td>'+check+'<td><b>'+f.score.toFixed(3)+'</b></td>';
   tr.querySelector('button').onclick=()=>{stop();select(i)};$('rows').append(tr);
  });
  $('rank').textContent=(r?'Alternative '+(r+1):'Selected route')+'  ·  #'+b.id;
  $('reason').textContent='First approach takes '+fmt(b.seconds)+' s including traffic.'+(b.nxt>0?' A follow-up to #'+b.nxt+' takes another '+fmt(b.second)+' s.':' No follow-up was scored.')+(r?' This scores '+fmt(winner.score-b.score)+' FUEL/s below the winner.':'');
+ if(b.exits!=null)$('reason').textContent+=' At the most penalized sample, '+b.exits+' of 8 exits passed. The ranking includes a '+fmt(b.penalty)+' s penalty.';
  $('score').textContent=fmt(b.score)+' weighted FUEL/s';
- $('math').textContent=b.nxt>0?'('+fmt(b.expected)+' + 0.55 × '+fmt(b.extra)+') ÷ ('+fmt(b.seconds+.18)+' + 0.55 × '+fmt(b.second+.18)+')':fmt(b.expected)+' ÷ '+fmt(b.seconds+.18);
+ $('math').textContent=b.nxt>0?'('+fmt(b.expected)+' + 0.55 × '+fmt(b.extra)+') ÷ ('+fmt(b.seconds+.18+b.penalty)+' + 0.55 × '+fmt(b.second+.18)+')':fmt(b.expected)+' ÷ '+fmt(b.seconds+.18+b.penalty);
  inspect();
 }
 function inspect(){
@@ -89,5 +98,11 @@ function play(){
  },2400);
 }
 $('play').onclick=()=>{if(timer)stop();else{if(+$('step').value===steps().length-1)layout();play()}};
-$('seed').onchange=()=>{stop();layout()};$('step').onchange=()=>{stop();select(0)};$('piece').onchange=()=>{stop();inspect()};layout();
+$('seed').onchange=()=>{stop();layout()};$('step').onchange=()=>{stop();select(0)};$('piece').onchange=()=>{stop();inspect()};
+// Start on an actual ranking change when a zero-exit alternative led on pickup rate.
+for(const seed of seeds){
+ const i=data[seed].findIndex(d=>d.branches.some(b=>b.exits===0&&rawRate(b)>rawRate(d.branches[0])));
+ if(i>=0){$('seed').value=seed;layout();$('step').value=i;break}
+}
+if(!$('step').options.length)layout();else select(0);
 </script></html>

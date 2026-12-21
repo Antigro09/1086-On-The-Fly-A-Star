@@ -1,5 +1,7 @@
 # 1086 live autonomous
 
+**[V5 escape routes and wall pickups vs V4](V5.md)** · Run V5-Mac.command or V5-Windows.bat and import V5-AdvantageScope.json. Try 27051 at 13.64 s or open the decision viewer for 31060 at 1.62 s. Simulation only.
+
 **[V4 accuracy and traffic vs V3](V4.md)** · Start with V4-Mac.command or V4-Windows.bat and V4-AdvantageScope.json. Inspect seed 25188 at 8.58 s, then 27051 at 13.96 s.
 
 **[V3 motion memory vs V2](FREE.md)** · Start with Free-Mac.command or Free-Windows.bat and Free-AdvantageScope.json for roaming robots, rolling FUEL and forecast errors.

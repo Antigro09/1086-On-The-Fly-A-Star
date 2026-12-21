@@ -1,0 +1,134 @@
+{
+  "first": 33000,
+  "last": 33199,
+  "n": 200,
+  "policies": {
+    "v4": {
+      "collected": 14.915,
+      "at15": 11.41,
+      "clears": 86,
+      "stops": 29,
+      "traffic": 29,
+      "timeouts": 85,
+      "plans": 19231,
+      "p95_ms": 6.877,
+      "p99_ms": 12.841,
+      "max_ms": 36.633,
+      "over20": 16,
+      "ticks": 392593,
+      "ticks_over_20": 16,
+      "max_tick_ms": 36.705,
+      "dodges": 3867,
+      "brakes": 1673,
+      "stops_by_15": 10,
+      "stops_per_min": 0.22161991420507232,
+      "exposure_s": 7851.28,
+      "avg_evade_s": 3.7518000000000002,
+      "dodges_per_min": 29.551869249345334,
+      "brake_safe_per_min": 24.3934746945721,
+      "brake_safe_dodges": 3192,
+      "wall_plans": 0,
+      "recovery_interrupts": 0,
+      "recoveries": 30,
+      "screened": 0,
+      "rejected": 0,
+      "reranked": 0
+    },
+    "v5": {
+      "collected": 15.46,
+      "at15": 11.775,
+      "clears": 156,
+      "stops": 30,
+      "traffic": 30,
+      "timeouts": 14,
+      "plans": 7495,
+      "p95_ms": 10.941,
+      "p99_ms": 15.651,
+      "max_ms": 41.221,
+      "over20": 14,
+      "ticks": 284800,
+      "ticks_over_20": 15,
+      "max_tick_ms": 41.314,
+      "dodges": 2247,
+      "brakes": 1773,
+      "stops_by_15": 12,
+      "stops_per_min": 0.31604452716227144,
+      "exposure_s": 5695.4,
+      "avg_evade_s": 2.7283,
+      "dodges_per_min": 23.67173508445413,
+      "brake_safe_per_min": 18.583418197141558,
+      "brake_safe_dodges": 1764,
+      "wall_plans": 863,
+      "recovery_interrupts": 0,
+      "recoveries": 9,
+      "screened": 19350,
+      "rejected": 6,
+      "reranked": 196
+    }
+  },
+  "v5_minus_v4": {
+    "at15": {
+      "mean": 0.365,
+      "ci95": [
+        0.055,
+        0.685
+      ],
+      "positive": 57,
+      "negative": 31
+    },
+    "collected": {
+      "mean": 0.545,
+      "ci95": [
+        0.21,
+        0.87
+      ],
+      "positive": 86,
+      "negative": 15
+    },
+    "completed": {
+      "mean": 0.35,
+      "ci95": [
+        0.275,
+        0.425
+      ],
+      "positive": 76,
+      "negative": 6
+    },
+    "stops": {
+      "mean": 0.005,
+      "ci95": [
+        -0.05,
+        0.06
+      ],
+      "positive": 16,
+      "negative": 15
+    },
+    "dodges": {
+      "mean": -8.1,
+      "ci95": [
+        -10.115,
+        -6.085
+      ],
+      "positive": 41,
+      "negative": 134
+    },
+    "brake_safe_dodges": {
+      "mean": -7.14,
+      "ci95": [
+        -8.835,
+        -5.515
+      ],
+      "positive": 37,
+      "negative": 139
+    },
+    "evade_ticks": {
+      "mean": -51.175,
+      "ci95": [
+        -70.185,
+        -32.25
+      ],
+      "positive": 69,
+      "negative": 121
+    }
+  }
+}
