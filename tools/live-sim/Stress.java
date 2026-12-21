@@ -8,14 +8,21 @@ final class Stress {
     final Observations sensor;
     final Roller roller=new Roller();
     final Traffic truth;
-    final boolean reactive;
+    final boolean reactive,free;
+    final Evasion avoid;
     int brakes,rechecks,recoveries,retreatTick;
     private Vec2 retreat;
     private static final int STEPS=24;
     Stress(LiveSim s,boolean reactive){
-        this.reactive=reactive;
-        truth=new Crossings(s.seed);
-        sensor=new Observations(s.seed);
+        this(s,reactive,false,false);
+    }
+    Stress(LiveSim s,boolean reactive,boolean free,boolean temporal){
+        this.reactive=reactive;this.free=free;
+        truth=free?new Roaming(s.seed,s.map()):new Crossings(s.seed);
+        sensor=new Observations(s.seed,free,temporal);
+        avoid=free?new Evasion():null;
+        if(free)avoid.adaptive=temporal;
+        if(free)roller.startFree(s.seed,truth,s.intake);
         for(int t=-18;t<=0;t++)sensor.update(t,s.intake,truth,s.pose().position());
         s.traffic=sensor.robots;
     }
@@ -61,7 +68,10 @@ final class Stress {
             Vec2 end=s.pose().position().add(delta);
             if(!canResume(s,end))continue;
             double clearance=Double.POSITIVE_INFINITY;
-            for(double lane:Traffic.LANES){
+            if(free){
+                for(int j=0;j<2;j++)for(double t=0;t<=.5;t+=.05)
+                    clearance=Math.min(clearance,s.traffic.at(j,s.elapsed+t).subtract(end).norm());
+            }else for(double lane:Traffic.LANES){
                 clearance=Math.min(clearance,Math.abs(end.x()-lane));
                 clearance=Math.min(clearance,Math.abs(s.x-lane));
             }
@@ -80,6 +90,7 @@ final class Stress {
         if(step==STEPS){retreat=null;s.dirty=true;}
     }
     void monitor(LiveSim s){
+        if(free){avoid.monitor(s);return;}
         if(!reactive||s.route==null||s.wait>.001)return;
         // Re-evaluate a pending crossing after fresh observations. Brake only if stopping
         // outside its lane is possible. Stopping in the lane can make the conflict worse.

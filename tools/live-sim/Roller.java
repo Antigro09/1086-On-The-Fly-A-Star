@@ -12,7 +12,15 @@ final class Roller {
     final Map<Integer,Vec2> velocity=new HashMap<>();
     final Map<Integer,Double> travel=new HashMap<>();
     final double[] ready=new double[3];
-    int rejected,crowded,contacts;
+    int rejected,crowded,contacts,pushes;
+    Traffic opponents;
+    void startFree(long seed,Traffic truth,Pickup field){
+        opponents=truth;
+        var rng=new Random(seed^0x114def7L);
+        // A few loose pieces already in motion at the start of the exercise.
+        for(int id:field.balls.keySet())if(id==1||rng.nextDouble()<.18)
+            velocity.put(id,FuelPlanner.unit(rng.nextDouble()*Math.PI*2).scale(.8+rng.nextDouble()*1.8));
+    }
     private final Set<Integer> bouncing=new HashSet<>();
 
     void step(Pickup field,Pose2 from,Pose2 to,List<Obstacle> blocks,double now,Observations sensor){
@@ -30,6 +38,21 @@ final class Roller {
                 if(v.norm()>0){
                     p=p.add(v.scale(STEP));
                     v=v.scale(Math.max(0,1-DRAG*STEP/v.norm()));
+                }
+                if(opponents!=null)for(int i=0;i<opponents.size();i++){
+                    var center=opponents.at(i,time);
+                    var d=p.subtract(center);
+                    double dist=d.norm(),radius=.4055+R;
+                    if(dist>=radius)continue;
+                    var n=dist<1e-9?new Vec2(1,0):d.scale(1/dist);
+                    var ov=center.subtract(opponents.at(i,time-STEP)).scale(1/STEP);
+                    double impact=dot(ov.subtract(v),n);
+                    p=center.add(n.scale(radius+.0001));
+                    if(impact>0){
+                        if(impact>.35)pushes++;
+                        v=v.add(n.scale(1.13*impact));
+                        travel.remove(id);
+                    }
                 }
                 if(p.subtract(robot.position()).norm()<.85){
                     var d=robot.toRobot(p);

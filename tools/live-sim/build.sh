@@ -19,10 +19,10 @@ for m in wpiutil wpinet ntcore; do
 done
 unzip -joq "$zip" LICENSE.md ThirdPartyNotices.txt -d "$dest/lib"
 cp NOTICE LICENSE "$dest"
-cp tools/live-sim/{STRESS.md,report.py,trace.html,trace.py,Stress-Mac.command,Stress-Windows.bat,Stress-AdvantageScope.json,Compare-Mac.command,Compare-Windows.bat,Start-Mac.command,Start-Windows.bat,1086-AdvantageScope.json,MODEL.md,README.md} src/*/resources/dashboard/field-license.txt "$dest/"
+cp tools/live-sim/{FREE.md,free_report.py,Free-Mac.command,Free-Windows.bat,Free-AdvantageScope.json,STRESS.md,report.py,trace.html,trace.py,Stress-Mac.command,Stress-Windows.bat,Stress-AdvantageScope.json,Compare-Mac.command,Compare-Windows.bat,Start-Mac.command,Start-Windows.bat,1086-AdvantageScope.json,MODEL.md,README.md} src/*/resources/dashboard/field-license.txt "$dest/"
 mkdir -p "$dest/results"
-cp tools/live-sim/results/stress-results.json "$dest/results/"
-javac --release 17 -cp "$dest/lib/*" -d "$base/classes" tools/live-sim/*.java
+cp tools/live-sim/results/{stress-results.json,free-results.json,free25000.csv,accuracy25000.csv} "$dest/results/"
+javac --release 17 -cp "$dest/lib/*" -d "$base/classes" tools/live-sim/*.java ../FRC-World-State/src/main/java/org/frcworldstate/core/MotionFit.java
 cp tools/live-sim/pickup-v{1,2}.txt "$base/classes/"
 jar --create --file "$dest/lib/LiveSim.jar" -C "$base/classes" .
 cd "$dest"

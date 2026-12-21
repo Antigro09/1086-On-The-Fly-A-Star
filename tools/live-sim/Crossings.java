@@ -42,7 +42,7 @@ final class Crossings extends Traffic {
     }
 
     /** Short constant-velocity forecast with a soft stop at the edge of the lane. */
-    static final class Estimate extends Traffic {
+    static class Estimate extends Traffic {
         private final double[] last={Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY};
         private final double[] y=new double[2],speed=new double[2];
         Estimate(){super(0,true);}

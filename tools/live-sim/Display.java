@@ -63,7 +63,7 @@ final class Display {
         g.setColor(INK);g.drawString(fmt("Plan #%d    %.1f ms",s.plans,s.ms),565,TOP+HEIGHT+19);
         g.clipRect(0,TOP,WIDTH,HEIGHT);
         g.translate(0,TOP+HEIGHT);g.scale(WIDTH/LiveSim.W,-HEIGHT/LiveSim.H);
-        for(int i=0;i<s.actual().size();i++){
+        if(!s.free())for(int i=0;i<s.actual().size();i++){
             var p=s.actual().at(i,s.elapsed);
             g.setColor(new Color(255,119,112,130));
             g.setStroke(new BasicStroke(.029f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND,1,new float[]{.12f,.14f},0));
@@ -87,6 +87,15 @@ final class Display {
             if(s.stress!=null){
                 g.setStroke(new BasicStroke(.021f));
                 for(var p:s.observed().balls.values())circle(g,p.x(),p.y(),.148,null,new Color(110,227,255));
+                if(s.temporal())for(var m:s.stress.sensor.memory.values()){
+                    var p=m.at(s.elapsed);
+                    var q=m.at(s.elapsed+.30);
+                    if(p.subtract(q).norm()<.035)continue;
+                    g.setColor(MINT);g.setStroke(new BasicStroke(.05f));
+                    g.draw(new Line2D.Double(p.x(),p.y(),q.x(),q.y()));
+                    g.setStroke(new BasicStroke(.024f));
+                    circle(g,q.x(),q.y(),m.radius(s.elapsed+.30),new Color(60,220,175,58),MINT);
+                }
                 for(int i=0;i<2;i++){
                     var p=s.traffic.at(i,s.elapsed+.55);
                     circle(g,p.x(),p.y(),.43,null,new Color(255,156,151));

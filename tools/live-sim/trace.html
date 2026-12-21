@@ -15,13 +15,13 @@ details{border-top:1px solid #bbc8ce;margin-top:20px;padding-top:13px}summary{fo
 </style>
 <main><header><div><small>1086 &nbsp; / &nbsp; Autonomous · Desktop simulation</small><h1>Why this route?</h1></div><button id="play">Play decisions</button></header>
 <nav><label>Layout<select id="seed"></select></label><label>Decision<select id="step"></select></label><label>Ball<select id="piece"></select></label></nav>
-<div id="summary"></div>
+<div id="summary"></div><p id="motion"></p>
 <div class="scroller"><svg viewBox="0 0 1040 288" role="img" aria-label="Model architecture with route features, hidden activations, a probability per ball, a sum and a two-step route score"></svg></div>
 <div class="grid"><section><h2>Candidate futures</h2><p>Pick a row to inspect it. Rank 1 is selected. Traffic can interrupt it. The second target is tentative.</p>
 <div class="scroller"><table><thead><tr><th>First → next</th><th>Now</th><th>Extra</th><th>Wait</th><th>FUEL/s</th></tr></thead><tbody id="rows"></tbody></table></div>
 </section><section><h2 id="rank"></h2><p id="reason"></p><output id="score"></output><code id="math"></code><p>Gold fill shows each ball’s pickup probability on this approach. Choose a ball to inspect its inputs.</p><div id="pieces"></div></section></div>
 <details><summary>What the numbers mean</summary><p>Every 40 ms along a proposed route, the planner samples the robot pose. A point 0.47 m ahead of the robot center represents the intake. The first five features describe the closest sample to this ball. End distance uses the last sample. Lateral offset and turn rate are absolute. The network shares its parameters across all balls. In the stress test it also sees forward closing speed, sideways slip, time in the roller window, nearby balls, measurement age and position scatter.</p>
-<p>The hidden circles show the recorded tanh activations for the selected ball. Teal is positive and orange is negative. Each circle combines all inputs. No single hidden unit has an assigned meaning. The sigmoid output estimates one pickup probability. Summing over the balls gives the expected count.</p>
+<p>The hidden circles show the recorded tanh activations for the selected ball. Teal is positive and orange is negative. Each circle combines all inputs. No single hidden unit has an assigned meaning. The sigmoid output estimates one pickup probability. In V3 a wider uncertainty allowance lowers the estimate before scoring. Summing over the balls gives the expected count.</p>
 <p>For each second approach, only the expected remainder counts. Multiply each second probability by one minus its first probability, then sum. The planner weights the second action by 0.55 and adds 0.18 seconds of scoring overhead to each action. Wait is the first action’s traffic delay, already included in its time. The score is a ranking metric. The simulator advances only the winning first action, then measures actual pickups and plans again.</p></details>
 <footer>Recorded decisions · Desktop simulation · Forecasts can change after a missed pickup or a traffic stop · Timings rounded for display</footer></main>
 <script>
@@ -55,11 +55,12 @@ function select(r){
 }
 function inspect(){
  const b=branch(),id=$('piece').value,v=b.balls[id],mint='#51e5c7',ice='#a6c1d4',white='#f5fbff',gold='#ffcb58';
+ $('motion').textContent=v.motion?.length ? 'Estimated speed '+fmt(v.motion[0])+' m/s   ·   Deceleration '+fmt(v.motion[1])+' m/s²   ·   Predicted shift '+fmt(v.motion[3])+' m in '+fmt(v.motion[4])+' s   ·   Allowance '+fmt(v.motion[2])+' m   ·   Pickup estimate '+fmt(100*v.motion[5])+'% → '+fmt(100*v.p)+'% after uncertainty' : '';
  let svg='',line=(x,y,X,Y,c='#507089',w=1)=>svg+='<line x1="'+x+'" y1="'+y+'" x2="'+X+'" y2="'+Y+'" stroke="'+c+'" stroke-width="'+w+'"/>',
  label=(x,y,t,size=14,c=white,anchor='start')=>svg+='<text x="'+x+'" y="'+y+'" font-family="system-ui,sans-serif" fill="'+c+'" font-size="'+size+'" text-anchor="'+anchor+'">'+t+'</text>',
  circle=(x,y,r,c)=>svg+='<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>';
  const wide=v.x.length>6;
- ['01   TRACK  ×  BALL #'+id,'02   TANH  ×  '+v.h.length,'03   SIGMOID','04   SUM','05   RANK'].forEach((t,i)=>label([22,315,505,693,864][i],31,t,13,ice));
+ ['01   TRACK  ×  BALL #'+id,'02   TANH  ×  '+v.h.length,v.motion?.length?'03   ADJUSTED':'03   SIGMOID','04   SUM','05   RANK'].forEach((t,i)=>label([22,315,505,693,864][i],31,t,13,ice));
  const rows=wide?16:12, xh=j=>wide?306+Math.floor(j/rows)*86:378, yh=j=>50+(j%rows)*191/(rows-1), yi=i=>50+i*191/(v.x.length-1);
  v.h.forEach((h,j)=>{
   for(let i=0;i<v.x.length;i++)line(218,yi(i),xh(j),yh(j),'#2d5066',wide?.42:.8);

@@ -32,7 +32,8 @@ final class Rollout {
         for(var e:live.observed().balls.entrySet()){
             int id=e.getKey();
             if(previous!=null && previous.chance(id)>=.5)continue;
-            Vec2 ball=e.getValue(), delta=ball.subtract(from.position());
+            double ahead=(previous==null?0:previous.seconds())+Math.sqrt(e.getValue().subtract(from.position()).norm());
+            Vec2 ball=live.predict(id,ahead),delta=ball.subtract(from.position());
             if(delta.norm()<Pickup.STANDOFF-.06)continue;
             double yaw=FuelPlanner.heading(delta);
             var dest=new Pose2(ball.subtract(FuelPlanner.unit(yaw).scale(Pickup.STANDOFF)),yaw);
@@ -41,7 +42,7 @@ final class Rollout {
             double sweep=0;
             int patch=0;
             for(var p:live.observed().balls.entrySet()){
-                var d=p.getValue().subtract(ball).rotate(-yaw);
+                var d=live.predict(p.getKey(),ahead).subtract(ball).rotate(-yaw);
                 if(Math.abs(d.y())<=.295&&Math.abs(d.x())<=.285)patch++;
                 if(Math.abs(d.y())<=.32&&d.x()<=.085&&d.x()>=Math.max(-.72,.35-delta.norm()))
                     sweep+=previous==null?1:1-previous.chance(p.getKey());
@@ -73,7 +74,10 @@ final class Rollout {
         if(work.route==null)return null;
         work.schedule(map,start);
         if(work.route==null)return null;
-        var pred=live.forecast(work.route,target.id,target.patch,work.wait);
+        var pred=live.temporal()&&previous!=null
+            ?new Approach(work.route,live.observed(),live.plans,target.id,target.patch,work.wait,false,
+                live.stress.sensor,live.net,live.elapsed,previous.seconds())
+            :live.forecast(work.route,target.id,target.patch,work.wait);
         return new Leg(target.id,target.goal,work.route,pred,work.detours>0);
     }
 

@@ -1,6 +1,8 @@
 # 1086 live autonomous
 
-**[Start here for the noisy traffic test](STRESS.md)** · Use Stress-Mac.command or Stress-Windows.bat and Stress-AdvantageScope.json for the updated 12-input model. The instructions below cover the earlier clean environment.
+**[V3 motion memory vs V2](FREE.md)** · Start with Free-Mac.command or Free-Windows.bat and Free-AdvantageScope.json for roaming robots, rolling FUEL and forecast errors.
+
+**[Lane-based noisy traffic test](STRESS.md)** · Use Stress-Mac.command or Stress-Windows.bat and Stress-AdvantageScope.json for the updated 12-input model. The instructions below cover the earlier clean environment.
 
 [World model comparison, architecture and results](MODEL.md) · Use Compare for two autonomous runs on the same field. Use Start for a single editable field.
 
@@ -41,7 +43,7 @@ The --batch and --replay commands preserve the original policy for training data
 
 ## Rebuild on the Mac
 
-With the personal kitbot checkout beside this planner, cached WPILib 2026.2.1 jars and kitbot desktop JNI libraries, run from the planner root
+With the personal kitbot and FRC-World-State checkouts beside this planner, cached WPILib 2026.2.1 jars and kitbot desktop JNI libraries, run from the planner root
 
     ./gradlew --offline -PkitbotStudio=../FRC-Swerve-Kitbot studioJar
     bash tools/live-sim/build.sh

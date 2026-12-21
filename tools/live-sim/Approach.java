@@ -12,6 +12,7 @@ final class Approach {
     static final String HEADER="seed,plan,ball,anchor,patch,delay,duration,near,lateral,forward,speed,turn,end,picked";
     static final String STRESS_HEADER=HEADER.replace(",picked",",closing,slip,dwell,neighbors,age,scatter,picked");
     static final double[] weights=load();
+    final Map<Integer,double[]> motion=new LinkedHashMap<>();
     final Map<Integer,double[]> inputs=new LinkedHashMap<>();
     final Map<Integer,Double> probabilities=new LinkedHashMap<>();
     final int anchor,patch,plan;
@@ -26,6 +27,10 @@ final class Approach {
     }
     Approach(SwerveTrajectory route,Pickup field,int plan,int anchor,int patch,double delay,boolean geometric,
              Observations sensor,PickupNet net,double now){
+        this(route,field,plan,anchor,patch,delay,geometric,sensor,net,now,0);
+    }
+    Approach(SwerveTrajectory route,Pickup field,int plan,int anchor,int patch,double delay,boolean geometric,
+             Observations sensor,PickupNet net,double now,double offset){
         this.plan=plan;this.anchor=anchor;this.patch=patch;this.delay=delay;
         duration=route.duration();
         // Predict from the proposed trajectory, never the executed follower or post-action pose.
@@ -35,17 +40,22 @@ final class Approach {
         double total=0;
         for(var entry:field.balls.entrySet()){
             Vec2 p=entry.getValue();
+            var m=sensor==null?null:sensor.memory.get(entry.getKey());
+            double encounter=now;
             double[] f={Double.POSITIVE_INFINITY,0,0,0,0,0};
             double closing=0,slip=0,dwell=0,prev=0;
             for(var q:samples){
-                var d=p.subtract(new Vec2(q.x(),q.y())).rotate(-q.headingRadians());
+                double when=now+offset+delay+q.timeSec();
+                var center=m==null?p:m.at(when);
+                var d=center.subtract(new Vec2(q.x(),q.y())).rotate(-q.headingRadians());
                 double forward=d.x()-.47, lateral=Math.abs(d.y());
                 double distance=Math.hypot(forward,lateral);
                 if(sensor!=null){
                     if(d.x()>=.44&&d.x()<=.59&&lateral<.335)dwell+=q.timeSec()-prev;
                     prev=q.timeSec();
                     if(distance<f[0]){
-                        var v=new Vec2(q.vxMps(),q.vyMps()).rotate(-q.headingRadians());
+                        encounter=when;
+                        var v=new Vec2(q.vxMps(),q.vyMps()).subtract(m==null?Roller.ZERO:m.speedAt(when)).rotate(-q.headingRadians());
                         closing=v.x()-q.omegaRadPerSec()*d.y();
                         slip=Math.abs(v.y()+q.omegaRadPerSec()*d.x());
                     }
@@ -65,6 +75,11 @@ final class Approach {
             inputs.put(entry.getKey(),f);
             if(weights!=null){
                 double chance=net!=null?net.predict(f):geometric?(Math.abs(f[2])<=.12&&f[1]<=.345?1.:0.):predict(f);
+                if(m!=null){
+                    motion.put(entry.getKey(),new double[]{m.speedAt(now).norm(),m.fit.deceleration(),
+                        m.radius(encounter),m.at(encounter).subtract(p).norm(),encounter-now,chance});
+                    chance*=Math.exp(-1.1*Math.max(0,m.radius(encounter)-.18));
+                }
                 probabilities.put(entry.getKey(),chance);
                 total+=chance;
             }

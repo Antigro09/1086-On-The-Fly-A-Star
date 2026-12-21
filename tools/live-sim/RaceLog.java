@@ -54,6 +54,7 @@ final class RaceLog {
             put("PredictedOpponents",a.traffic.poses(a.elapsed+.55));
             put("BaselineFuel",LiveSim.poses(b.intake.balls.values()));
         }
+        if(r.free)r.readback.send(a,this::number,this::put);
         modelStatus.update(a.status,time);previousStatus.update(b.status,time);
         branches.update(CompareView.explain(a),time);
     }
@@ -61,12 +62,13 @@ final class RaceLog {
         long seed=Long.parseLong(args[1]);
         boolean video=args.length>3&&args[3].equals("frames");
         var dir=Files.createDirectory(Path.of(args[2]));
-        boolean stress=args[0].equals("--stress-record");
-        var r=new CompareView(seed,video,stress);
-        try(var log=new DataLogWriter(dir.resolve((stress?"stress-":"compare-")+seed+".wpilog").toString());
+        boolean free=args[0].equals("--free-record");
+        boolean stress=free||args[0].equals("--stress-record");
+        var r=new CompareView(seed,video,stress,free);
+        try(var log=new DataLogWriter(dir.resolve((free?"free-":stress?"stress-":"compare-")+seed+".wpilog").toString());
             var trace=new PrintWriter(Files.newBufferedWriter(dir.resolve("trace.csv")))){
             var writer=new RaceLog(log);
-            trace.println("seed,time,plan,baseline_here,rank,target,next,expected,delay,drive,extra,second_wait,second_drive,score,ball,probability,near,lateral,forward,speed,turn,end,"+(stress?"closing,slip,dwell,neighbors,age,scatter,":"")+"hidden");
+            trace.println("seed,time,plan,baseline_here,rank,target,next,expected,delay,drive,extra,second_wait,second_drive,score,ball,probability,near,lateral,forward,speed,turn,end,"+(stress?"closing,slip,dwell,neighbors,age,scatter,":"")+(free?"rolling,drag,allowance,shift,horizon,raw,":"")+"hidden");
             int last=-1;
             while(true){
                 writer.record(r);
@@ -102,6 +104,8 @@ final class RaceLog {
                         f.extra()+","+(second==null?0:second.delay)+","+(second==null?0:second.duration)+","+f.score()+","+
                         e.getKey()+","+first.probabilities.get(e.getKey()));
                 for(double x:e.getValue())out.print(","+x);
+                if(first.motion.containsKey(e.getKey()))
+                    for(double x:first.motion.get(e.getKey()))out.print(","+x);
                 var h=new StringJoiner("|");
                 for(double v:s.net==null?Approach.hidden(e.getValue()):s.net.hidden(e.getValue()))h.add(Double.toString(v));
                 out.println(","+h);

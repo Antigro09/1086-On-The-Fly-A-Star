@@ -37,6 +37,15 @@ public final class LiveSim {
         learned=true;start(nextSeed,true,true);
         stress=new Stress(this,reactive);this.net=net;
     }
+    boolean free(){return stress!=null&&stress.free;}
+    boolean temporal(){return free()&&stress.sensor.temporal;}
+    void roaming(long seed,boolean temporal,PickupNet net){
+        learned=true;start(seed,true,true);
+        stress=new Stress(this,true,true,temporal);this.net=net;
+    }
+    Vec2 predict(int id,double ahead){
+        return temporal()?stress.sensor.predict(id,elapsed+ahead):observed().balls.get(id);
+    }
     Traffic traffic=new Traffic(0,false);
     long seed=1086;
     double elapsed,wait,waited,minGap;
@@ -119,7 +128,8 @@ public final class LiveSim {
 
     void select(List<Obstacle> map,long start){
         var targets=new ArrayList<FuelPlanner.Target>();
-        observed().balls.forEach((id,p)->targets.add(new FuelPlanner.Target(id,p,.95,.025)));
+        observed().balls.forEach((id,p)->targets.add(new FuelPlanner.Target(id,
+            predict(id,Math.sqrt(p.subtract(pose().position()).norm())),.95,.025)));
         var scene=new FuelPlanner.Scene(1,1,plans,1,pose(),velocity(),targets,map,chosen);
         var arena=arena(map);
         var backend=new AStarPlannerBackend(FuelPlanner.options(arena),System::nanoTime,()->1L);
@@ -205,7 +215,10 @@ public final class LiveSim {
         boolean wasBraking=braking;
         double a=vx,b=vy,w=omega;
         boolean arrived=false;
-        if(route!=null){
+        if(free()&&stress.avoid.steering!=null){
+            vx=stress.avoid.steering.x();vy=stress.avoid.steering.y();
+            omega=Math.copySign(Math.max(0,Math.abs(omega)-model.maxAlpha()*DT),omega);
+        }else if(route!=null){
             if(wait>1e-6){
                 wait=Math.max(0,wait-DT);waited+=DT;status=description();
             }else{
@@ -387,10 +400,11 @@ public final class LiveSim {
         }
     }
     public static void main(String[] args)throws Exception{
-        if(args.length>0&&List.of("--versus","--stress").contains(args[0])){CompareView.show(args);return;}
-        if(args.length>0&&List.of("--record","--stress-record").contains(args[0])){RaceLog.export(args);return;}
-        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();StressTest.run();return;}
-        if(args.length>0&&List.of("--compare","--samples","--stress-test").contains(args[0])){Comparison.batch(args);return;}
+        if(args.length>0&&args[0].equals("--accuracy")){Accuracy.run(args);return;}
+        if(args.length>0&&List.of("--versus","--stress","--free").contains(args[0])){CompareView.show(args);return;}
+        if(args.length>0&&List.of("--record","--stress-record","--free-record").contains(args[0])){RaceLog.export(args);return;}
+        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();StressTest.run();FreeTest.run();return;}
+        if(args.length>0&&List.of("--compare","--samples","--stress-test","--free-test").contains(args[0])){Comparison.batch(args);return;}
         if(args.length>0&&args[0].equals("--batch")){Batch.run(args);return;}
         if(args.length>0&&args[0].equals("--replay")){Batch.replay(args);return;}
         var feed=new Feed();

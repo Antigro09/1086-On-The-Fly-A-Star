@@ -1,0 +1,135 @@
+{
+  "first": 25000,
+  "last": 25199,
+  "n": 200,
+  "policies": {
+    "v2": {
+      "collected": 11.275,
+      "at15": 10.645,
+      "clears": 42,
+      "stops": 147,
+      "traffic": 147,
+      "timeouts": 11,
+      "plans": 5141,
+      "p95_ms": 6.919,
+      "p99_ms": 10.665,
+      "max_ms": 26.616,
+      "over20": 1
+    },
+    "memory": {
+      "collected": 11.895,
+      "at15": 11.26,
+      "clears": 45,
+      "stops": 148,
+      "traffic": 148,
+      "timeouts": 7,
+      "plans": 5024,
+      "p95_ms": 7.077,
+      "p99_ms": 11.254,
+      "max_ms": 18.091,
+      "over20": 0
+    },
+    "evasion": {
+      "collected": 14.02,
+      "at15": 12.2,
+      "clears": 73,
+      "stops": 75,
+      "traffic": 75,
+      "timeouts": 52,
+      "plans": 14254,
+      "p95_ms": 4.813,
+      "p99_ms": 8.902,
+      "max_ms": 19.062,
+      "over20": 0
+    },
+    "v3": {
+      "collected": 14.33,
+      "at15": 12.165,
+      "clears": 65,
+      "stops": 78,
+      "traffic": 78,
+      "timeouts": 57,
+      "plans": 15542,
+      "p95_ms": 4.48,
+      "p99_ms": 8.787,
+      "max_ms": 19.794,
+      "over20": 0
+    }
+  },
+  "v3_minus_v2": {
+    "at15": {
+      "mean": 1.52,
+      "ci95": [
+        0.91,
+        2.135
+      ],
+      "positive": 86,
+      "negative": 59
+    },
+    "collected": {
+      "mean": 3.055,
+      "ci95": [
+        2.29,
+        3.8
+      ],
+      "positive": 101,
+      "negative": 35
+    },
+    "completed": {
+      "mean": 0.115,
+      "ci95": [
+        0.045,
+        0.185
+      ],
+      "positive": 38,
+      "negative": 15
+    },
+    "stops": {
+      "mean": -0.345,
+      "ci95": [
+        -0.425,
+        -0.26
+      ],
+      "positive": 14,
+      "negative": 83
+    }
+  },
+  "v3_minus_evasion": {
+    "at15": {
+      "mean": -0.035,
+      "ci95": [
+        -0.46,
+        0.395
+      ],
+      "positive": 54,
+      "negative": 72
+    },
+    "collected": {
+      "mean": 0.31,
+      "ci95": [
+        -0.205,
+        0.845
+      ],
+      "positive": 52,
+      "negative": 55
+    },
+    "completed": {
+      "mean": -0.04,
+      "ci95": [
+        -0.11,
+        0.03
+      ],
+      "positive": 21,
+      "negative": 29
+    },
+    "stops": {
+      "mean": 0.015,
+      "ci95": [
+        -0.055,
+        0.09
+      ],
+      "positive": 29,
+      "negative": 26
+    }
+  }
+}

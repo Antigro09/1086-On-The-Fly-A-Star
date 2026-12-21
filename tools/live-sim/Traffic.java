@@ -20,6 +20,7 @@ class Traffic {
             rate[i] = .78 + random.nextDouble()*.38;
         }
     }
+    boolean lanes(){return true;}
     int size(){return enabled ? 2 : 0;}
     Vec2 at(int i,double time){
         return new Vec2(LANES[i],LiveSim.H/2 + 2.94*Math.sin(phase[i]+rate[i]*time));
@@ -29,7 +30,8 @@ class Traffic {
         for(int i=0;i<size();i++){
             var p=at(i,time);
             data[3*i]=p.x(); data[3*i+1]=p.y();
-            data[3*i+2]=Math.copySign(Math.PI/2,at(i,time+.01).y()-p.y());
+            var v=at(i,time+.01).subtract(p);
+            data[3*i+2]=lanes()?Math.copySign(Math.PI/2,v.y()):Math.atan2(v.y(),v.x());
         }
         return data;
     }
@@ -57,7 +59,7 @@ class Traffic {
             samples[i]=new Vec2(p.x(),p.y());
         }
         Vec2 conflict=null;
-        outer: for(int k=0;k<=(canWait?120:0);k++){
+        outer: for(int k=0;k<=(canWait?(lanes()?120:12):0);k++){
             double delay=k*.1;
             for(int j=0;j<size();j++){
                 // A waiting robot still occupies the start of its path.
@@ -65,7 +67,7 @@ class Traffic {
                     if(samples[0].subtract(at(j,now+delay-.05*m)).norm()<RESERVE)
                         return new Slot(Double.POSITIVE_INFINITY,conflict);
                 for(int i=0;i<=n;i++){
-                    if(Math.abs(samples[i].x()-LANES[j])>RESERVE)continue;
+                    if(lanes()&&Math.abs(samples[i].x()-LANES[j])>RESERVE)continue;
                     var other=at(j,now+delay+i*.04);
                     if(samples[i].subtract(other).norm()<RESERVE){
                         if(conflict==null)conflict=other;

@@ -11,9 +11,15 @@ final class CompareView {
     final Display display;
     final PickupNet updated;
     boolean paused=true;
+    final boolean free;
+    final Readback readback=new Readback();
     int ticks;
     CompareView(long seed,boolean graphics,boolean stress)throws Exception{
-        updated=stress?PickupNet.bundled():null;
+        this(seed,graphics,stress,false);
+    }
+    CompareView(long seed,boolean graphics,boolean stress,boolean free)throws Exception{
+        this.free=free;
+        updated=stress||free?PickupNet.bundled():null;
         if(Approach.weights==null)throw new IllegalStateException("Missing pickup forecast weights");
         display=graphics?new Display():null;
         reset(seed);
@@ -22,17 +28,22 @@ final class CompareView {
         ticks=0;
         model.learned=true;
         for(var s:List.of(model,old)){
-            if(updated!=null)s.challenge(seed,s==model,s==model?updated:null);
+            if(free)s.roaming(seed,s==model,updated);
+            else if(updated!=null)s.challenge(seed,s==model,s==model?updated:null);
             else s.start(seed,true,true);
             s.plans=0;
             s.paused=true;s.tick();s.paused=false;
         }
+        if(free)readback.reset(model);
         if(!model.intake.balls.equals(old.intake.balls))throw new AssertionError("layout mismatch");
     }
     boolean ended(){return ticks>=3000||(model.done&&old.done);}
     void advance(){
         if(ended())return;
-        if(!model.done)model.tick();
+        if(!model.done){
+            model.tick();
+            if(free&&model.elapsed/LiveSim.DT>ticks+.5)readback.update(model,ticks+1);
+        }
         if(!old.done)old.tick();
         ticks++;
     }
@@ -73,6 +84,7 @@ final class CompareView {
             feed.publish("Tracks",LiveSim.poses(model.observed().balls.values()));
             feed.publish("PredictedOpponents",model.traffic.poses(model.elapsed+.55));
         }
+        if(free)readback.send(model,(name,v)->feed.out.getEntry(name).setDouble(v),feed::publish);
         feed.out.getEntry("Clock").setDouble(ticks*LiveSim.DT);
         if(clock()!=model){
             double[] a=old.actual().poses(old.elapsed);
@@ -111,7 +123,7 @@ final class CompareView {
             c.translate(0,-Display.TOP);
             display.draw(c,s,720,Display.HEIGHT+Display.TOP+Display.BOTTOM);
             c.dispose();
-            String label=updated!=null?(s==model?"V2   /   Adaptive":"V1   /   Previous"):(s==model?"World model":"Original selector");
+            String label=free?(s==model?"V3   /   Motion memory":"V2   /   Static targets"):updated!=null?(s==model?"V2   /   Adaptive":"V1   /   Previous"):(s==model?"World model":"Original selector");
             heading(g,s,row,label,s==model?Display.MINT:Color.ORANGE);
             if(updated!=null){
                 g.setColor(new Color(12,20,34,230));g.fillRoundRect(9,row+42,369,23,10,10);
@@ -134,7 +146,7 @@ final class CompareView {
             msg=Math.abs(lead)<.001?"Tie":Display.fmt("%s finished %.2f s earlier",lead>0?"World model":"Original selector",Math.abs(lead));
         }
         if(updated!=null && ended()){
-            msg=Display.fmt("Final    •    V2   %d / %d    •    V1   %d / %d    •    %s",model.intake.collected,
+            msg=Display.fmt(free?"Final    •    V3   %d / %d    •    V2   %d / %d    •    %s":"Final    •    V2   %d / %d    •    V1   %d / %d    •    %s",model.intake.collected,
                 model.intake.serial,old.intake.collected,old.intake.serial,ticks>=3000?"Time limit":"Run ended");
         }
         g.drawString(msg,158,row+24);
@@ -143,11 +155,11 @@ final class CompareView {
 
     static void show(String[] args)throws Exception{
         boolean stress=args[0].equals("--stress");
-        var race=new CompareView(args.length>1?Long.parseLong(args[1]):8107,true,stress);
+        var race=new CompareView(args.length>1?Long.parseLong(args[1]):8107,true,stress,args[0].equals("--free"));
         var feed=new LiveSim.Feed();
         Runtime.getRuntime().addShutdownHook(new Thread(feed::close));
         SwingUtilities.invokeLater(()->{
-            var frame=new JFrame(stress?"1086   /   Uncertain crossings   ·   Desktop only":"1086   /   Model vs original   ·   Desktop only");
+            var frame=new JFrame(race.free?"1086   /   V3 vs V2   ·   Free motion   ·   Desktop only":stress?"1086   /   Uncertain crossings   ·   Desktop only":"1086   /   Model vs original   ·   Desktop only");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             var fields=new JPanel(){
                 protected void paintComponent(Graphics g){race.draw(g,getWidth(),getHeight());}
