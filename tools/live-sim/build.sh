@@ -20,7 +20,8 @@ done
 unzip -joq "$zip" LICENSE.md ThirdPartyNotices.txt -d "$dest/lib"
 cp NOTICE LICENSE "$dest"
 cp tools/live-sim/{Start-Mac.command,Start-Windows.bat,1086-AdvantageScope.json,README.md} src/*/resources/dashboard/field-license.txt "$dest/"
-javac --release 17 -cp "$dest/lib/*" -d "$base/classes" tools/live-sim/LiveSim.java
+javac --release 17 -cp "$dest/lib/*" -d "$base/classes" tools/live-sim/*.java
+cp tools/live-sim/pickup-v1.txt "$base/classes/"
 jar --create --file "$dest/lib/LiveSim.jar" -C "$base/classes" .
 cd "$dest"
 java -Djava.library.path=mac -cp 'lib/*' frc.robot.kitbot.LiveSim --test

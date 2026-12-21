@@ -1,22 +1,45 @@
-# 1086 live replanning
+# 1086 live autonomous
 
-Extract the whole folder. Use Start-Windows.bat on x64 Windows with WPILib 2026 or Start-Mac.command on Apple Silicon with Java 17. Close other local NT servers before starting. No DS required.
+Extract the entire folder. Start **Start-Windows.bat** on x64 Windows with WPILib 2026 or **Start-Mac.command** on Apple Silicon with Java 17. Close other localhost NT servers first. No Driver Station, robot or stereo camera required.
 
-1. In AdvantageScope 26, export any layout you want to keep, then File → Import Layout → 1086-AdvantageScope.json.
+1. In AdvantageScope 26, export any layout you want to keep, then File → Import Layout → 1086-AdvantageScope.json. Import again if you're updating from the manual-only layout.
 2. File → Connect to Simulator → NetworkTables 4. The default NT4 shortcut is Ctrl+Shift+K or Cmd+Shift+K. Check for 127.0.0.1.
-3. In Live A*, press Run. While the robot moves, click near the lower right corner about a meter inside the field. Drag the orange goal back across the field. The cyan trajectory in AdvantageScope should change while the blue robot keeps its current position.
-4. Drag a red obstacle into the route. An unreachable goal clears the route. Move the goal or obstacle away to recover. Pause lets you edit without advancing time. Reset restores the starting scene and pauses.
-5. Try Choose FUEL. Click to add balls or drag a yellow ball. The kitbot selector picks an approach on each edit. This tests one approach at a time. Reset to repeat. There's no simulated intake.
+3. Select **FUEL 3D** to see the balls, blue kitbot, red opponents and cyan trajectory. Allow a moment for the 2026 models to load. **1086 Live** shows a top view with yellow markers, purple obstacles and the orange approach goal. The pile printed on the 2D background stays there. The bright markers are the live data.
+4. Press **Run** in Live A*. The blue robot picks its own targets. Watch the mint intake at the front. On seed 1086 the first patch has four balls and the robot gets three on the first approach. The other one stays available.
+5. **Replay** runs that seed again. **Reset** restores the generated layout and pauses. **New field** starts the next seed. **Traffic** toggles two crossing robots. Click to add FUEL, drag individual balls or move purple obstacles. Uncheck **Auto FUEL** to drag the orange goal yourself. Pause before edits to freeze time.
 
-The field art is a backdrop. Only boundaries and red circles count for collision checks. AdvantageScope shows centers as ghost robots, so use the editor for obstacle sizes. NT4 /Sim1086 carries Robot, Goal, Fuel, Obstacles and Route as Pose2d arrays, plus SpeedMps, Replan, SolveMs, SelectedFuel, TimeSec and Status. SolveMs measures planning only. TimeSec restarts on replans.
+## How the run works
 
-The editor supplies ground truth in meters. A* and the timed swerve follower run against idealized 20 ms kinematics. This skips camera inference, wheel slip, motor electronics and the robot program. No robot connection or deploy step. A learned model can later score candidate actions against this baseline.
+    remaining FUEL → kitbot selector → timed A* trajectory → traffic check
+                            ↑                                   ↓
+                       remove pickups ← front intake ← swerve follower
 
-## Rebuilding on the Mac
+The selector compares compact patches against travel and turn cost. It plans to a point 0.49 m from the target with the robot facing it. For awkward leftovers the simulator also tries side approaches. The route is checked against two scripted crossing schedules. The robot can yield or choose a faster checked detour. A separate guard checks relative motion on every 20 ms step. If you drop an obstacle on the robot, edit the field or reset after a guard stop.
 
-With the personal kitbot checkout beside the planner, cached WPILib 2026.2.1 jars and kitbot desktop JNI libraries, run from the planner root:
+Pickup requires a visible ball center inside the moving intake window, 0.35–0.59 m forward and within 0.345 m sideways. A pickup removes that ID immediately. After finishing the approach the selector scores the remaining balls again. The predicted pickup is the sum of a [small model's per-ball forecasts](https://github.com/Antigro09/FRC-World-Model/blob/main/docs/SIM_PICKUP.md) at the start of the approach. The forecast stays fixed for comparison and has no control authority.
+
+The seeded layouts mix three singles with three clusters in three zones, leaving room to stop outside the crossing lanes. These are practice scenarios. The solver knows the exact tracks and future lane schedules. Only the boundaries, purple collision proxies and traffic are checked. The rendered field, ramps and KitBot model are visual references. The sim does not model camera uncertainty, slip, ball bounce, jams, capacity, scoring, full field geometry or CAN devices. It runs idealized desktop kinematics and never deploys.
+
+## Inspect or repeat
+
+NT4 publishes under /Sim1086. Robot, Goal, Route, Obstacles, Fuel, Opponents, CrossingWest and CrossingEast use Pose2d arrays. Fuel3d uses Translation3d arrays. Look for Collected, Remaining, CompletedApproaches, ExpectedPickup (-1 when unavailable), PatchCount, SelectedFuel, SpeedMps, Yields, YieldSeconds (remaining), Detours, GuardStops, Replan, Status, Paused, Seed and Elapsed. TimeSec is the current route clock. SolveMs measures planning and traffic checks, excluding display, inference and transport.
+
+Run these commands inside the extracted package. On Windows replace ./Start-Mac.command with Start-Windows.bat. Use fresh output paths.
+
+```sh
+./Start-Mac.command --test
+./Start-Mac.command --demo
+./Start-Mac.command --batch 2000 600 rollouts.csv > runs.csv
+./Start-Mac.command --replay 1086 frames
+```
+
+Batch runs stop at 60 simulated seconds and report unfinished runs. The replay writes 25 fps JPEG frames to a new directory. Only the interactive modes start a local server. A seed reproduces the layout and opponent schedules. Planner deadlines use the desktop clock, so timing and choices can vary.
+
+## Rebuild on the Mac
+
+With the personal kitbot checkout beside this planner, cached WPILib 2026.2.1 jars and kitbot desktop JNI libraries, run from the planner root
 
     ./gradlew --offline -PkitbotStudio=../FRC-Swerve-Kitbot studioJar
     bash tools/live-sim/build.sh
 
-Output is under build/livesim/1086-Live-Sim. The build runs the desktop checks. Windows native libraries come from WPILib Maven.
+Output is under build/livesim/1086-Live-Sim. The build runs the desktop checks. Windows native libraries come from WPILib Maven. The included pickup-v1.txt is a synthetic-only 97-parameter export trained with the separate FRC-World-Model repository.

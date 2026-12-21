@@ -2,14 +2,13 @@ package frc.robot.kitbot;
 
 import edu.wpi.first.networktables.*;
 import edu.wpi.first.math.geometry.Pose2d;
+import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import java.awt.*;
 import java.awt.event.*;
-import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.*;
 import javax.swing.*;
-import javax.imageio.ImageIO;
 import org.frcworldstate.core.Geometry.*;
 import org.frcworldstate.core.PlannerBackend.*;
 import pathplanning.backend.AStarPlannerBackend;
@@ -24,23 +23,36 @@ public final class LiveSim {
     static final Footprint body=new Footprint(.811,.811);
     static final long budget=140_000_000;
     final SwerveFollower follower=new SwerveFollower(model);
-    final ArrayList<Vec2> blocks=new ArrayList<>(), balls=new ArrayList<>();
+    final ArrayList<Vec2> blocks=new ArrayList<>();
+    final Pickup intake=new Pickup();
+    Traffic traffic=new Traffic(0,false);
+    long seed=1086;
+    double elapsed,wait,waited,minGap;
+    int detours,holds,finished,guardStops,patch;
+    Approach action;
+    java.io.PrintWriter log;
     Vec2 goal;
     double x,y,yaw,vx,vy,omega,t,ms;
     int plans,chosen;
-    boolean fuel,paused,dirty,braking;
+    boolean fuel,paused,dirty,braking,done;
     String status;
     SwerveTrajectory route;
-    double[] path={}, obstacles={}, pieces={};
+    double[] path={}, obstacles={};
     static Vec2 point(double x,double y){return new Vec2(x,y);}
     LiveSim(){reset();}
-    void reset(){
+    void reset(){start(seed,false,false);}
+    void start(long nextSeed,boolean auto,boolean opponents){
+        seed=nextSeed;
+        traffic=new Traffic(seed,opponents);
         blocks.clear();blocks.addAll(List.of(point(4.62,4.035),point(11.92,4.035),point(8.27,5.4)));
-        balls.clear();balls.addAll(List.of(point(4.2,1.4),point(13.6,5.18),point(13.8,5.2),point(13.6,5.38),point(13.8,5.38)));
-        x=1.6;y=3.5;yaw=vx=vy=omega=0;goal=point(14.6,4.9);chosen=-1;paused=false;fuel=false;edit();
+        intake.layout(seed,arena(map()));
+        x=1.6;y=3.5;yaw=vx=vy=omega=t=elapsed=waited=0;
+        goal=point(14.6,4.9);chosen=-1;paused=false;fuel=auto;
+        holds=detours=finished=guardStops=0;minGap=Double.POSITIVE_INFINITY;
+        edit();
     }
     void edit(){
-        dirty=true;route=null;path=new double[0];status="Planning";braking=false;
+        dirty=true;done=false;route=null;action=null;wait=0;path=new double[0];status="Planning";braking=false;
     }
     List<Obstacle> map(){
         var list=new ArrayList<Obstacle>();
@@ -48,70 +60,132 @@ public final class LiveSim {
             list.add(new Obstacle("block"+i,blocks.get(i),i<2?.63:.38,0,Long.MAX_VALUE,false));
         return list;
     }
-    static double[] poses(List<Vec2> points){
+    Arena arena(List<Obstacle> map){
+        return new Arena(bounds,body,Pickup.STANDOFF,.07,.10,1,map,Math.max(1,intake.balls.size()));
+    }
+    static double[] poses(Collection<Vec2> points){
         double[] data=new double[points.size()*3];int i=0;
         for(var p:points){data[i++]=p.x();data[i++]=p.y();i++;}
         return data;
     }
+    Pose2 pose(){return new Pose2(point(x,y),yaw);}
+    Velocity2 velocity(){return new Velocity2(point(vx,vy),omega);}
+    boolean moving(){return Math.hypot(vx,vy)>.001||Math.abs(omega)>.001;}
+
+    SwerveTrajectory direct(Pose2 dest,List<Obstacle> map,long start){
+        var opt=FuelPlanner.options(arena(map));
+        var backend=new AStarPlannerBackend(opt,System::nanoTime,()->1L);
+        var request=new Request("desktop-"+plans,"goal",1,1,1,field,pose(),velocity(),
+            new Goal(dest,.065,.1,.08),body,
+            new Constraints(model.maxSpeed(),model.maxAcceleration(),model.maxOmega()),
+            bounds,map,1,110001,new SearchBudget(start,budget),()->false);
+        var result=backend.plan(request);
+        if(result.status()!=Status.SUCCESS)return null;
+        return AStarPlannerBackend.timeRoute(request,result.path().points(),opt,model,false);
+    }
+
+    // Side approaches for a leftover ball that is too close or behind a barrier.
+    void recover(List<Obstacle> map,List<FuelPlanner.Target> targets,long start){
+        targets.sort(Comparator.comparingDouble(p->pose().toRobot(p.center()).norm()));
+        for(var target:targets){
+            double base=FuelPlanner.heading(target.center().subtract(pose().position()));
+            for(int k:new int[]{2,-2,4,-4,6,-6,8}){
+                if(System.nanoTime()-start>=budget)return;
+                double angle=base+k*Math.PI/8;
+                var candidate=target.center().subtract(FuelPlanner.unit(angle).scale(Pickup.STANDOFF));
+                if(!FuelPlanner.clear(arena(map),candidate,candidate,map,1)||
+                        !FuelPlanner.visible(candidate,target,map))continue;
+                var trial=direct(new Pose2(candidate,angle),map,start);
+                if(trial==null)continue;
+                goal=candidate;route=trial;chosen=(int)target.id();patch=1;return;
+            }
+        }
+    }
+
+    void select(List<Obstacle> map,long start){
+        var targets=new ArrayList<FuelPlanner.Target>();
+        intake.balls.forEach((id,p)->targets.add(new FuelPlanner.Target(id,p,.95,.025)));
+        var scene=new FuelPlanner.Scene(1,1,plans,1,pose(),velocity(),targets,map,chosen);
+        var arena=arena(map);
+        var backend=new AStarPlannerBackend(FuelPlanner.options(arena),System::nanoTime,()->1L);
+        var result=new FuelPlanner(arena,()->1L,budget,backend,model).plan(scene);
+        chosen=-1;
+        if(result.plan()!=null){
+            var plan=result.plan();
+            chosen=(int)plan.choice().anchor().id();
+            goal=plan.choice().goal().position();
+            route=plan.trajectory();patch=plan.choice().count();
+        }else if(!moving())recover(map,targets,start);
+    }
+
+    void schedule(List<Obstacle> map,long start){
+        var slot=traffic.schedule(route,elapsed,!moving());
+        if(slot.delay()>.6 && slot.conflict()!=null && System.nanoTime()-start<budget){
+            // Add the predicted conflict to the spatial planner only for this alternative.
+            var alternate=new ArrayList<>(map);
+            alternate.add(new Obstacle("crossing",slot.conflict(),.62,0,Long.MAX_VALUE,false));
+            var end=route.sample(route.duration());
+            var trial=direct(new Pose2(goal,end.headingRadians()),alternate,start);
+            if(trial!=null){
+                var timing=traffic.schedule(trial,elapsed,!moving());
+                if(timing.delay()+trial.duration()+.05<slot.delay()+route.duration()){
+                    route=trial;slot=timing;detours++;
+                }
+            }
+        }
+        if(!Double.isFinite(slot.delay())){
+            status="Crossing blocked";route=null;return;
+        }
+        wait=slot.delay();
+        if(wait>0)holds++;
+    }
+
     void solve(){
         final long start=System.nanoTime();
         dirty=false;plans++;t=0;follower.reset();
         var map=map();
-        var arena=new Arena(bounds,body,.91,.07,.10,1,map,6);
-        var pose=new Pose2(point(x,y),yaw);
-        var velocity=new Velocity2(point(vx,vy),omega);
-        var opt=FuelPlanner.options(arena);
-        var backend=new AStarPlannerBackend(opt,System::nanoTime,()->1L);
-        pieces=poses(fuel?balls:List.of());
         obstacles=poses(blocks);
-        if(fuel){
-            var targets=new ArrayList<FuelPlanner.Target>();
-            for(var p:balls)targets.add(new FuelPlanner.Target(targets.size()+1,p,.95,.025));
-            var scene=new FuelPlanner.Scene(1,1,plans,1,pose,velocity,targets,map,chosen);
-            var result=new FuelPlanner(arena,()->1L,budget,backend,model).plan(scene);
-            status=result.reason();
-            if(result.plan()!=null){
-                var plan=result.plan();
-                chosen=(int)plan.choice().anchor().id();
-                goal=plan.choice().goal().position();
-                route=plan.trajectory();
-                status="FUEL #"+chosen+"   ·   "+plan.choice().count()+" in reach";
-            } else chosen=-1;
-        }else{
-            var request=new Request("desktop-"+plans,"goal",1,1,1,field,pose,velocity,
-                new Goal(new Pose2(goal,0),.065,.1,.08),body,
-                new Constraints(model.maxSpeed(),model.maxAcceleration(),model.maxOmega()),
-                bounds,map,1,110001,new SearchBudget(start,budget),()->false);
-            var result=backend.plan(request);
-            status=result.status().name();
-            if(result.status()==Status.SUCCESS){
-                route=AStarPlannerBackend.timeRoute(request,result.path().points(),opt,model,false);
-                status=route==null?"No timed curve":"Following";
-            }
-        }
+        status="No route";
+        if(fuel)select(map,start);
+        else route=direct(new Pose2(goal,0),map,start);
+        if(route!=null)schedule(map,start);
         ms=(System.nanoTime()-start)/1e6;
         if(route==null){
-            braking=Math.hypot(vx,vy)>.001||Math.abs(omega)>.001;
+            chosen=-1;
+            braking=moving();
+            if(fuel&&intake.balls.isEmpty()){status="Collected all";done=true;}
             return;
         }
+        if(fuel)action=new Approach(route,intake,plans,chosen,patch,wait);
         int n=Math.max(2,(int)Math.ceil(route.duration()/.04)+1);
         path=new double[n*3];
         for(int i=0;i<n;i++){
             var p=route.sample(route.duration()*i/(n-1));
             path[3*i]=p.x();path[3*i+1]=p.y();path[3*i+2]=p.headingRadians();
         }
+        status=description();
+    }
+    String description(){
+        if(wait>1e-6)return String.format(Locale.ROOT,"Yield  %.1f s",wait);
+        return fuel?"FUEL #"+chosen+"   /   patch "+patch:"Following";
     }
     void tick(){
         if(dirty)solve();
-        if(paused||"At goal".equals(status))return;
+        if(paused||done)return;
         double a=vx,b=vy,w=omega;
+        boolean arrived=false;
         if(route!=null){
-            var cmd=follower.calculate(route.sample(t),route.sample(t+DT),x,y,yaw,vx,vy,omega,DT);
-            vx=cmd.vx();vy=cmd.vy();omega=cmd.omega();t+=DT;
-            if(t>=route.duration()&&Math.hypot(vx,vy)<.025&&Math.abs(omega)<.03){
-                var dest=route.sample(route.duration());
-                if(Math.hypot(dest.x()-x,dest.y()-y)<.065){
-                    status="At goal";vx=vy=omega=0;
+            if(wait>1e-6){
+                wait=Math.max(0,wait-DT);waited+=DT;status=description();
+            }else{
+                var cmd=follower.calculate(route.sample(t),route.sample(t+DT),x,y,yaw,vx,vy,omega,DT);
+                vx=cmd.vx();vy=cmd.vy();omega=cmd.omega();t+=DT;
+                if(t>=route.duration()&&Math.hypot(vx,vy)<.025&&Math.abs(omega)<.03){
+                    var dest=route.sample(route.duration());
+                    if(Math.hypot(dest.x()-x,dest.y()-y)<.065 &&
+                            Math.abs(org.frcworldstate.core.Geometry.angle(dest.headingRadians()-yaw))<.10){
+                        arrived=true;vx=vy=omega=0;
+                    }
                 }
             }
         }else if(braking){
@@ -119,14 +193,30 @@ public final class LiveSim {
             vx*=k;vy*=k;
             omega=Math.copySign(Math.max(0,Math.abs(omega)-model.maxAlpha()*DT),omega);
             if(k==0&&omega==0){dirty=true;braking=false;}
-        }else return;
-        var start=point(x,y);
+        }else{
+            if(status.equals("Crossing blocked")||status.equals("No route")){
+                if(((int)Math.round(elapsed/DT))%25==24)dirty=true;
+            }
+        }
+        var before=pose();
         var end=point(x+(a+vx)*DT/2,y+(b+vy)*DT/2);
         var map=map();
-        if(!FuelPlanner.clear(new Arena(bounds,body,.91,.07,.10,1,map,6),start,end,map,1)){
-            vx=vy=omega=0;route=null;path=new double[0];braking=false;status="Blocked";return;
+        double gap=traffic.clearance(before.position(),end,elapsed);
+        if(gap<.025||!FuelPlanner.clear(arena(map),before.position(),end,map,1)){
+            vx=vy=omega=0;route=null;action=null;path=new double[0];braking=false;
+            status="Blocked · edit or reset";chosen=-1;guardStops++;done=true;dirty=false;return;
         }
-        x=end.x();y=end.y();yaw+=(w+omega)*DT/2;
+        minGap=Math.min(minGap,gap);
+        x=end.x();y=end.y();yaw+=(w+omega)*DT/2;elapsed+=DT;
+        if(fuel && route!=null && t>0)intake.sweep(before,pose(),map,elapsed);
+        if(arrived){
+            if(!fuel){status="At goal";done=true;return;}
+            action.log(log,seed,intake);finished++;
+            chosen=-1;edit();
+            if(intake.balls.isEmpty()){
+                status="Collected all";done=true;dirty=false;
+            }
+        }
     }
     static final class Feed implements AutoCloseable{
         final NetworkTableInstance nt=NetworkTableInstance.create();
@@ -139,7 +229,10 @@ public final class LiveSim {
             outputs.computeIfAbsent(name,k->out.getStructArrayTopic(k,Pose2d.struct)
                 .publish(PubSubOption.periodic(DT))).set(poses);
         }
+        final StructArrayPublisher<Translation3d> pieces3d=out.getStructArrayTopic("Fuel3d",Translation3d.struct).publish();
+        int lastCount=-1;
         int last=-1;
+        double[] lastPath;
         Feed(){
             nt.startServer("","127.0.0.1",1735,5810);
             out.getEntry("Mode").setString("Desktop simulation only");
@@ -147,22 +240,46 @@ public final class LiveSim {
         void send(LiveSim s){
             publish("Robot",new double[]{s.x,s.y,s.yaw});
             out.getEntry("SpeedMps").setDouble(Math.hypot(s.vx,s.vy));
-            out.getEntry("Status").setString(s.paused?"Paused":s.status);
+            out.getEntry("Status").setString(s.status);
+            out.getEntry("Paused").setBoolean(s.paused);
+            out.getEntry("Seed").setDouble(s.seed);
+            out.getEntry("CompletedApproaches").setDouble(s.finished);
+            out.getEntry("Yields").setDouble(s.holds);
+            out.getEntry("GuardStops").setDouble(s.guardStops);
             out.getEntry("TimeSec").setDouble(s.t);
-            if(last!=s.plans||s.path.length==0){
+            var opponents=s.traffic.poses(s.elapsed);
+            publish("Opponents",opponents);
+            // Keep 2D trails independent. A single array joins both crossing robots.
+            publish("CrossingWest",opponents.length==0?opponents:Arrays.copyOfRange(opponents,0,3));
+            publish("CrossingEast",opponents.length==0?opponents:Arrays.copyOfRange(opponents,3,6));
+            if(lastCount!=s.intake.balls.size()||last!=s.plans){
+                lastCount=s.intake.balls.size();
+                publish("Fuel",s.fuel?poses(s.intake.balls.values()):new double[0]);
+                pieces3d.set(s.fuel?s.intake.balls.values().stream()
+                        .map(p->new Translation3d(p.x(),p.y(),.075)).toArray(Translation3d[]::new):new Translation3d[0]);
+            }
+            out.getEntry("Collected").setDouble(s.intake.collected);
+            out.getEntry("Remaining").setDouble(s.intake.balls.size());
+            out.getEntry("Elapsed").setDouble(s.elapsed);
+            out.getEntry("YieldSeconds").setDouble(s.wait);
+            out.getEntry("Detours").setDouble(s.detours);
+            out.getEntry("PatchCount").setDouble(s.action==null?0:s.action.patch);
+            out.getEntry("ExpectedPickup").setDouble(s.action==null?-1:s.action.estimate);
+            if(last!=s.plans||lastPath!=s.path){
+                lastPath=s.path;
                 last=s.plans;
-                publish("Goal",s.fuel&&s.chosen<1?new double[0]:
+                publish("Goal",s.fuel&&(s.chosen<1||s.route==null)?new double[0]:
                     new double[]{s.goal.x(),s.goal.y(),s.path.length==0?0:s.path[s.path.length-1]});
                 publish("Route",s.path);
                 publish("Obstacles",s.obstacles);
-                publish("Fuel",s.pieces);
+
                 out.getEntry("Replan").setDouble(last);
                 out.getEntry("SolveMs").setDouble(s.ms);
                 out.getEntry("SelectedFuel").setDouble(s.fuel?s.chosen:-1);
             }
             nt.flush();
         }
-        public void close(){outputs.values().forEach(StructArrayPublisher::close);nt.stopServer();nt.close();}
+        public void close(){pieces3d.close();outputs.values().forEach(StructArrayPublisher::close);nt.stopServer();nt.close();}
     }
     static void test(){
         LiveSim s=new LiveSim();
@@ -187,28 +304,31 @@ public final class LiveSim {
     }
     static class Editor extends JPanel{
         final LiveSim sim;
-        final BufferedImage fieldImage;
+        final Display display;
         int drag=-1;
         Editor(LiveSim s)throws Exception{
             sim=s;
-            fieldImage=ImageIO.read(LiveSim.class.getResource("/dashboard/2026-field.png"));
-            setPreferredSize(new Dimension(690,337));
+            display=new Display();
+            setPreferredSize(new Dimension(Display.WIDTH,Display.TOP+Display.HEIGHT+Display.BOTTOM));
             var mouse=new MouseAdapter(){
                 public void mousePressed(MouseEvent e){
                     var p=position(e);
+                    drag=-2;
+                    if(p.y()<=0||p.y()>=H)return;
                     drag=-1;
                     for(int i=0;i<s.blocks.size();i++)
                         if(dist(p,s.blocks.get(i))<(i<2?.63:.38)){drag=i;break;}
                     if(s.fuel&&drag<0){
-                        for(int i=0;i<s.balls.size();i++)
-                            if(dist(p,s.balls.get(i))<.21){drag=i+10;break;}
-                        if(drag<0){drag=10+s.balls.size();s.balls.add(p);}
+                        for(var ball:s.intake.balls.entrySet())
+                            if(dist(p,ball.getValue())<.18){drag=ball.getKey()+10;break;}
+                        if(drag<0){drag=10+s.intake.add(p);}
                     }
                     mouseDragged(e);
                 }
                 public void mouseDragged(MouseEvent e){
                     var p=position(e);
-                    if(drag>=10)s.balls.set(drag-10,p);
+                    if(drag==-2)return;
+                    if(drag>=10)s.intake.balls.replace(drag-10,p);
                     else if(drag>=0)s.blocks.set(drag,p);
                     else if(!s.fuel)s.goal=p;
                     s.edit();
@@ -219,40 +339,19 @@ public final class LiveSim {
         double dist(Vec2 a,Vec2 b){return Math.hypot(a.x()-b.x(),a.y()-b.y());}
         Vec2 position(MouseEvent e){
             return point(Math.max(0,Math.min(W,W*e.getX()/getWidth())),
-                         Math.max(0,Math.min(H,H-H*e.getY()/getHeight())));
+                         Math.max(0,Math.min(H,H-H*(e.getY()*(Display.TOP+Display.HEIGHT+Display.BOTTOM)/(double)getHeight()-Display.TOP)/Display.HEIGHT)));
         }
         protected void paintComponent(Graphics g){
-            Graphics2D c=(Graphics2D)g.create();
-            c.drawImage(fieldImage,0,0,getWidth(),getHeight(),256,113,3939,1914,null);
-            c.setColor(new Color(0,8,20,135));c.fillRect(0,0,getWidth(),getHeight());
-            c.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-            c.translate(0,getHeight());c.scale(getWidth()/W,-getHeight()/H);
-            c.setStroke(new BasicStroke(.075f));
-            for(var b:sim.map()){
-                var p=b.centerM();double r=b.radiusM();
-                c.setColor(new Color(212,61,60,210));c.fill(new java.awt.geom.Ellipse2D.Double(p.x()-r,p.y()-r,2*r,2*r));
-            }
-            if(sim.fuel)for(var p:sim.balls){
-                c.setColor(Color.YELLOW);c.fill(new java.awt.geom.Ellipse2D.Double(p.x()-.11,p.y()-.11,.22,.22));
-            }
-            c.setColor(new Color(79,255,201));
-            double[] a=sim.path;
-            for(int i=3;i<a.length;i+=3)c.draw(new java.awt.geom.Line2D.Double(a[i-3],a[i-2],a[i],a[i+1]));
-            if(!sim.fuel||sim.chosen>0){
-                c.setColor(Color.ORANGE);
-                c.draw(new java.awt.geom.Ellipse2D.Double(sim.goal.x()-.29,sim.goal.y()-.29,.58,.58));
-            }
-            c.translate(sim.x,sim.y);c.rotate(sim.yaw);
-            c.setColor(new Color(24,105,243));c.fill(new java.awt.geom.Rectangle2D.Double(-.405,-.405,.81,.81));
-            c.setColor(Color.WHITE);c.draw(new java.awt.geom.Line2D.Double(0,0,.405,0));
-            c.dispose();
+            display.draw(g,sim,getWidth(),getHeight());
         }
     }
     public static void main(String[] args)throws Exception{
-        if(Arrays.asList(args).contains("--test")){test();return;}
+        if(Arrays.asList(args).contains("--test")){test();Batch.test();return;}
+        if(args.length>0&&args[0].equals("--batch")){Batch.run(args);return;}
+        if(args.length>0&&args[0].equals("--replay")){Batch.replay(args);return;}
         var feed=new Feed();
         Runtime.getRuntime().addShutdownHook(new Thread(feed::close));
-        var s=new LiveSim();s.paused=true;
+        var s=new LiveSim();s.start(1086,true,true);s.paused=!Arrays.asList(args).contains("--demo");
         var editor=new Editor(s);
         SwingUtilities.invokeLater(()->{
             var frame=new JFrame("1086   /   Live A*   ·   Desktop only");
@@ -260,21 +359,31 @@ public final class LiveSim {
             var controls=new JPanel();
             var play=new JButton("Run");
             var reset=new JButton("Reset");
-            var mode=new JCheckBox("Choose FUEL");
-            var label=new JLabel(" ");
+            var shuffle=new JButton("New field");
+            var mode=new JCheckBox("Auto FUEL",true);
+            var bots=new JCheckBox("Traffic",true);
             var hint=new JLabel(" ",SwingConstants.CENTER);
-            play.addActionListener(e->s.paused=!s.paused);
-            reset.addActionListener(e->{s.reset();s.paused=true;mode.setSelected(false);});
-            mode.addActionListener(e->{s.fuel=mode.isSelected();s.chosen=-1;s.edit();});
-            controls.add(play);controls.add(reset);controls.add(mode);controls.add(label);
+            play.addActionListener(e->{
+                if(s.done)s.start(s.seed,s.fuel,bots.isSelected());
+                else s.paused=!s.paused;
+            });
+            reset.addActionListener(e->{s.start(s.seed,s.fuel,bots.isSelected());s.paused=true;});
+            shuffle.addActionListener(e->{s.start(s.seed+1,true,bots.isSelected());mode.setSelected(true);});
+            mode.addActionListener(e->{
+                s.fuel=mode.isSelected();s.chosen=-1;
+                if(!s.fuel)s.goal=point(14.6,4.9);
+                s.edit();
+            });
+            bots.addActionListener(e->{s.traffic=new Traffic(s.seed,bots.isSelected());s.edit();});
+            controls.add(play);controls.add(reset);controls.add(shuffle);controls.add(mode);controls.add(bots);
             frame.add(controls,BorderLayout.NORTH);frame.add(editor);
-            frame.add(hint,BorderLayout.SOUTH);frame.pack();frame.setLocation(18,55);frame.setVisible(true);
+            frame.add(hint,BorderLayout.SOUTH);frame.pack();frame.setLocation(8,55);frame.setVisible(true);
             new javax.swing.Timer(20,e->{
+                ((javax.swing.Timer)e.getSource()).setDelay(s.paused||s.done?60:20);
                 s.tick();feed.send(s);
-                play.setText(s.paused?"Run":"Pause");
-                label.setText(String.format("%s   |   %.2f m/s   |   #%d   %.1f ms",s.status,Math.hypot(s.vx,s.vy),s.plans,s.ms));
+                play.setText(s.done?"Replay":s.paused?"Run":"Pause");
                 hint.setText((s.fuel?"Click to add FUEL or drag yellow balls":"Click or drag to move the orange goal")+
-                    "   ·   Drag red obstacles   ·   NT4 clients "+feed.nt.getConnections().length);
+                    "   ·   Drag purple obstacles   ·   NT4 clients "+feed.nt.getConnections().length);
                 editor.repaint();
             }).start();
         });

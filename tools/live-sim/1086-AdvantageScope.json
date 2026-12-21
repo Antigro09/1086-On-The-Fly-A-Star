@@ -50,7 +50,7 @@
                     "logType": "Pose2d[]",
                     "visible": true,
                     "options": {
-                      "color": "#ff0000"
+                      "color": "#ff00ff"
                     }
                   },
                   {
@@ -71,6 +71,24 @@
                       "color": "#00ffff",
                       "size": "bold"
                     }
+                  },
+                  {
+                    "type": "robot",
+                    "logKey": "NT:/Sim1086/CrossingWest",
+                    "logType": "Pose2d[]",
+                    "visible": true,
+                    "options": {
+                      "bumpers": "#ff0000"
+                    }
+                  },
+                  {
+                    "type": "robot",
+                    "logKey": "NT:/Sim1086/CrossingEast",
+                    "logType": "Pose2d[]",
+                    "visible": true,
+                    "options": {
+                      "bumpers": "#ff0000"
+                    }
                   }
                 ],
                 "field": "FRC:2026 Field",
@@ -78,6 +96,56 @@
                 "size": "large"
               },
               "controllerUUID": "g2tto1775gw4ted4fuw21e03rnrv4m05",
+              "renderer": null,
+              "controlsHeight": 0
+            },
+            {
+              "type": 3,
+              "title": "FUEL 3D",
+              "controller": {
+                "game": "FRC:2026 Field",
+                "sources": [
+                  {
+                    "type": "robot",
+                    "logKey": "NT:/Sim1086/Robot",
+                    "logType": "Pose2d[]",
+                    "visible": true,
+                    "options": {
+                      "model": "2026 KitBot"
+                    }
+                  },
+                  {
+                    "type": "ghost",
+                    "logKey": "NT:/Sim1086/Opponents",
+                    "logType": "Pose2d[]",
+                    "visible": true,
+                    "options": {
+                      "model": "2026 KitBot",
+                      "color": "#ff0000"
+                    }
+                  },
+                  {
+                    "type": "gamePiece",
+                    "logKey": "NT:/Sim1086/Fuel3d",
+                    "logType": "Translation3d[]",
+                    "visible": true,
+                    "options": {
+                      "variant": "Fuel"
+                    }
+                  },
+                  {
+                    "type": "trajectory",
+                    "logKey": "NT:/Sim1086/Route",
+                    "logType": "Pose2d[]",
+                    "visible": true,
+                    "options": {
+                      "color": "#00ffff",
+                      "size": "bold"
+                    }
+                  }
+                ]
+              },
+              "controllerUUID": "1086fuel3dviewlive001robotfield",
               "renderer": null,
               "controlsHeight": 0
             }
