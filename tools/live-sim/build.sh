@@ -19,9 +19,11 @@ for m in wpiutil wpinet ntcore; do
 done
 unzip -joq "$zip" LICENSE.md ThirdPartyNotices.txt -d "$dest/lib"
 cp NOTICE LICENSE "$dest"
-cp tools/live-sim/{Compare-Mac.command,Compare-Windows.bat,Start-Mac.command,Start-Windows.bat,1086-AdvantageScope.json,MODEL.md,README.md} src/*/resources/dashboard/field-license.txt "$dest/"
+cp tools/live-sim/{STRESS.md,report.py,trace.html,trace.py,Stress-Mac.command,Stress-Windows.bat,Stress-AdvantageScope.json,Compare-Mac.command,Compare-Windows.bat,Start-Mac.command,Start-Windows.bat,1086-AdvantageScope.json,MODEL.md,README.md} src/*/resources/dashboard/field-license.txt "$dest/"
+mkdir -p "$dest/results"
+cp tools/live-sim/results/stress-results.json "$dest/results/"
 javac --release 17 -cp "$dest/lib/*" -d "$base/classes" tools/live-sim/*.java
-cp tools/live-sim/pickup-v1.txt "$base/classes/"
+cp tools/live-sim/pickup-v{1,2}.txt "$base/classes/"
 jar --create --file "$dest/lib/LiveSim.jar" -C "$base/classes" .
 cd "$dest"
 java -Djava.library.path=mac -cp 'lib/*' frc.robot.kitbot.LiveSim --test

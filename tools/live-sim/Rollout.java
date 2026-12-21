@@ -29,7 +29,7 @@ final class Rollout {
     // spending any spare search slots on different anchors inside the same patch.
     List<Target> targets(Pose2 from,Leg previous){
         var all=new ArrayList<Target>();
-        for(var e:live.intake.balls.entrySet()){
+        for(var e:live.observed().balls.entrySet()){
             int id=e.getKey();
             if(previous!=null && previous.chance(id)>=.5)continue;
             Vec2 ball=e.getValue(), delta=ball.subtract(from.position());
@@ -40,7 +40,7 @@ final class Rollout {
                     !FuelPlanner.visible(dest.position(),new FuelPlanner.Target(id,ball,1,.025),map))continue;
             double sweep=0;
             int patch=0;
-            for(var p:live.intake.balls.entrySet()){
+            for(var p:live.observed().balls.entrySet()){
                 var d=p.getValue().subtract(ball).rotate(-yaw);
                 if(Math.abs(d.y())<=.295&&Math.abs(d.x())<=.285)patch++;
                 if(Math.abs(d.y())<=.32&&d.x()<=.085&&d.x()>=Math.max(-.72,.35-delta.norm()))
@@ -57,7 +57,7 @@ final class Rollout {
         return ordered;
     }
     private boolean near(int a,int b){
-        return live.intake.balls.get(a).subtract(live.intake.balls.get(b)).norm()<.56;
+        return live.observed().balls.get(a).subtract(live.observed().balls.get(b)).norm()<.56;
     }
 
     private Leg plan(Target target,Leg previous){
@@ -73,7 +73,7 @@ final class Rollout {
         if(work.route==null)return null;
         work.schedule(map,start);
         if(work.route==null)return null;
-        var pred=new Approach(work.route,live.intake,live.plans,target.id,target.patch,work.wait,live.geometric);
+        var pred=live.forecast(work.route,target.id,target.patch,work.wait);
         return new Leg(target.id,target.goal,work.route,pred,work.detours>0);
     }
 
@@ -104,7 +104,7 @@ final class Rollout {
         if(live.route!=null){
             var end=live.route.sample(live.route.duration());
             actions.add(new Leg(live.chosen,new Pose2(live.goal,end.headingRadians()),live.route,
-                    new Approach(live.route,live.intake,live.plans,live.chosen,live.patch,live.wait,live.geometric),incumbentDetour));
+                    live.forecast(live.route,live.chosen,live.patch,live.wait),incumbentDetour));
         }
         for(var target:targets(live.pose(),null)){
             if(actions.size()>=7||!timeLeft())break;

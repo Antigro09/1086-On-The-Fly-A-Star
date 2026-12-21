@@ -16,7 +16,8 @@ def read(path):
                 seconds=r["delay"]+r["drive"], extra=r["extra"], second=r["second_drive"]+r["second_wait"],
                 score=r["score"], balls={}))
             b["balls"][int(r["ball"])] = dict(
-                p=r["probability"], x=[r[k] for k in ("near","lateral","forward","speed","turn","end")],
+                p=r["probability"], x=[r[k] for k in ("near","lateral","forward","speed","turn","end",
+                    "closing","slip","dwell","neighbors","age","scatter") if k in r],
                 h=list(map(float,row["hidden"].split("|"))))
     for step in steps.values():
         step["branches"] = [step["branches"][i] for i in sorted(step["branches"])]

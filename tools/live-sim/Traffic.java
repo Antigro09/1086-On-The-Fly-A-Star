@@ -4,7 +4,7 @@ import org.frcworldstate.core.Geometry.Vec2;
 import pathplanning.motion.SwerveTrajectory;
 
 /** Two independent lane crossings with known simulated schedules. All units SI. */
-final class Traffic {
+class Traffic {
     static final double[] LANES = {6.13, 10.41};
     static final double CONTACT = Math.sqrt(2) * .811;
     // Extra room for sampling between checks and for tracking error.
@@ -29,7 +29,7 @@ final class Traffic {
         for(int i=0;i<size();i++){
             var p=at(i,time);
             data[3*i]=p.x(); data[3*i+1]=p.y();
-            data[3*i+2]=Math.copySign(Math.PI/2,Math.cos(phase[i]+rate[i]*time));
+            data[3*i+2]=Math.copySign(Math.PI/2,at(i,time+.01).y()-p.y());
         }
         return data;
     }

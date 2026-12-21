@@ -25,6 +25,18 @@ public final class LiveSim {
     final SwerveFollower follower=new SwerveFollower(model);
     final ArrayList<Vec2> blocks=new ArrayList<>();
     final Pickup intake=new Pickup();
+    Stress stress;
+    PickupNet net;
+    Pickup observed(){return stress==null?intake:stress.sensor.tracks;}
+    Traffic actual(){return stress==null?traffic:stress.truth;}
+    Approach forecast(SwerveTrajectory r,int id,int count,double delay){
+        return new Approach(r,observed(),plans,id,count,delay,geometric,
+            stress==null?null:stress.sensor,net,elapsed);
+    }
+    void challenge(long nextSeed,boolean reactive,PickupNet net){
+        learned=true;start(nextSeed,true,true);
+        stress=new Stress(this,reactive);this.net=net;
+    }
     Traffic traffic=new Traffic(0,false);
     long seed=1086;
     double elapsed,wait,waited,minGap;
@@ -45,7 +57,7 @@ public final class LiveSim {
     LiveSim(boolean initialize){if(initialize)reset();}
     void reset(){start(seed,false,false);}
     void start(long nextSeed,boolean auto,boolean opponents){
-        seed=nextSeed;
+        stress=null;net=null;seed=nextSeed;
         traffic=new Traffic(seed,opponents);
         blocks.clear();blocks.addAll(List.of(point(4.62,4.035),point(11.92,4.035),point(8.27,5.4)));
         intake.layout(seed,arena(map()));
@@ -64,7 +76,7 @@ public final class LiveSim {
         return list;
     }
     Arena arena(List<Obstacle> map){
-        return new Arena(bounds,body,Pickup.STANDOFF,.07,.10,1,map,Math.max(1,intake.balls.size()));
+        return new Arena(bounds,body,Pickup.STANDOFF,.07,.10,1,map,Math.max(1,observed().balls.size()));
     }
     static double[] poses(Collection<Vec2> points){
         double[] data=new double[points.size()*3];int i=0;
@@ -107,7 +119,7 @@ public final class LiveSim {
 
     void select(List<Obstacle> map,long start){
         var targets=new ArrayList<FuelPlanner.Target>();
-        intake.balls.forEach((id,p)->targets.add(new FuelPlanner.Target(id,p,.95,.025)));
+        observed().balls.forEach((id,p)->targets.add(new FuelPlanner.Target(id,p,.95,.025)));
         var scene=new FuelPlanner.Scene(1,1,plans,1,pose(),velocity(),targets,map,chosen);
         var arena=arena(map);
         var backend=new AStarPlannerBackend(FuelPlanner.options(arena),System::nanoTime,()->1L);
@@ -149,11 +161,14 @@ public final class LiveSim {
         var map=map();
         obstacles=poses(blocks);
         status="No route";
+        if(stress!=null&&(observed().balls.isEmpty()||stress.stale(elapsed))){
+            status="Reacquiring";chosen=-1;ms=(System.nanoTime()-start)/1e6;return;
+        }
         if(fuel)select(map,start);
         else route=direct(new Pose2(goal,0),map,start);
         int previousHolds=holds, previousDetours=detours;
         if(route!=null)schedule(map,start);
-        if(fuel&&learned&&Approach.weights!=null&&!intake.balls.isEmpty()){
+        if(fuel&&learned&&Approach.weights!=null&&!observed().balls.isEmpty()){
             decision=new Rollout(this,map,start).choose(detours>previousDetours);
             if(decision!=null){
                 var best=decision.best().first();
@@ -167,10 +182,10 @@ public final class LiveSim {
         if(route==null){
             chosen=-1;
             braking=moving();
-            if(fuel&&intake.balls.isEmpty()){status="Collected all";done=true;}
+            if(fuel&&stress==null&&intake.balls.isEmpty()){status="Collected all";done=true;}
             return;
         }
-        if(fuel&&action==null)action=new Approach(route,intake,plans,chosen,patch,wait);
+        if(fuel&&action==null)action=forecast(route,chosen,patch,wait);
         int n=Math.max(2,(int)Math.ceil(route.duration()/.04)+1);
         path=new double[n*3];
         for(int i=0;i<n;i++){
@@ -186,6 +201,8 @@ public final class LiveSim {
     void tick(){
         if(dirty)solve();
         if(paused||done)return;
+        if(stress!=null)stress.monitor(this);
+        boolean wasBraking=braking;
         double a=vx,b=vy,w=omega;
         boolean arrived=false;
         if(route!=null){
@@ -207,22 +224,32 @@ public final class LiveSim {
             vx*=k;vy*=k;
             omega=Math.copySign(Math.max(0,Math.abs(omega)-model.maxAlpha()*DT),omega);
             if(k==0&&omega==0){dirty=true;braking=false;}
+        }else if(stress!=null&&stress.recovering()){
+            stress.retreatStep(this);
         }else{
-            if(status.equals("Crossing blocked")||status.equals("No route")){
+            if(stress!=null){
+                if(((int)Math.round(elapsed/DT))%9==8)dirty=true;
+            }else if(status.equals("Crossing blocked")||status.equals("No route")){
                 if(((int)Math.round(elapsed/DT))%25==24)dirty=true;
             }
         }
         var before=pose();
         var end=point(x+(a+vx)*DT/2,y+(b+vy)*DT/2);
         var map=map();
-        double gap=traffic.clearance(before.position(),end,elapsed);
+        double gap=actual().clearance(before.position(),end,elapsed);
         if(gap<.025||!FuelPlanner.clear(arena(map),before.position(),end,map,1)){
             vx=vy=omega=0;route=null;action=null;path=new double[0];braking=false;
-            status="Blocked · edit or reset";chosen=-1;guardStops++;done=true;dirty=false;return;
+            decision=null;status=stress==null?"Blocked · edit or reset":gap<.025?"Traffic guard":"Static guard";
+            chosen=-1;guardStops++;done=true;dirty=false;return;
         }
         minGap=Math.min(minGap,gap);
         x=end.x();y=end.y();yaw+=(w+omega)*DT/2;elapsed+=DT;
-        if(fuel && route!=null && t>0)intake.sweep(before,pose(),map,elapsed);
+        if(stress!=null){
+            if(wasBraking&&!braking)stress.resume(this);
+            stress.roller.step(intake,before,pose(),map,elapsed,stress.sensor);
+            stress.sensor.update((int)Math.round(elapsed/DT),intake,actual(),pose().position());
+            if(!arrived&&route==null&&intake.balls.isEmpty()){edit();done=true;dirty=false;status="Collected all";return;}
+        }else if(fuel && route!=null && t>0)intake.sweep(before,pose(),map,elapsed);
         if(arrived){
             if(!fuel){status="At goal";done=true;return;}
             action.log(log,seed,intake);finished++;
@@ -261,12 +288,12 @@ public final class LiveSim {
             out.getEntry("Yields").setDouble(s.holds);
             out.getEntry("GuardStops").setDouble(s.guardStops);
             out.getEntry("TimeSec").setDouble(s.t);
-            var opponents=s.traffic.poses(s.elapsed);
+            var opponents=s.actual().poses(s.elapsed);
             publish("Opponents",opponents);
             // Keep 2D trails independent. A single array joins both crossing robots.
             publish("CrossingWest",opponents.length==0?opponents:Arrays.copyOfRange(opponents,0,3));
             publish("CrossingEast",opponents.length==0?opponents:Arrays.copyOfRange(opponents,3,6));
-            if(lastCount!=s.intake.balls.size()||last!=s.plans){
+            if(s.stress!=null||lastCount!=s.intake.balls.size()||last!=s.plans){
                 lastCount=s.intake.balls.size();
                 publish("Fuel",s.fuel?poses(s.intake.balls.values()):new double[0]);
                 pieces3d.set(s.fuel?s.intake.balls.values().stream()
@@ -360,10 +387,10 @@ public final class LiveSim {
         }
     }
     public static void main(String[] args)throws Exception{
-        if(args.length>0&&args[0].equals("--versus")){CompareView.show(args);return;}
-        if(args.length>0&&args[0].equals("--record")){RaceLog.export(args);return;}
-        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();return;}
-        if(args.length>0&&args[0].equals("--compare")){Comparison.batch(args);return;}
+        if(args.length>0&&List.of("--versus","--stress").contains(args[0])){CompareView.show(args);return;}
+        if(args.length>0&&List.of("--record","--stress-record").contains(args[0])){RaceLog.export(args);return;}
+        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();StressTest.run();return;}
+        if(args.length>0&&List.of("--compare","--samples","--stress-test").contains(args[0])){Comparison.batch(args);return;}
         if(args.length>0&&args[0].equals("--batch")){Batch.run(args);return;}
         if(args.length>0&&args[0].equals("--replay")){Batch.replay(args);return;}
         var feed=new Feed();

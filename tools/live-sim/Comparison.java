@@ -7,18 +7,28 @@ final class Comparison {
     static void batch(String[] args)throws Exception{
         int first=Integer.parseInt(args[1]),runs=Integer.parseInt(args[2]);
         String[] policies={"baseline","model","geometry"};
+        boolean training=args[0].equals("--samples");
+        boolean challenge=args[0].equals("--stress-test");
+        if(training)policies=new String[]{"previous"};
+        if(challenge)policies=args.length>4&&args[4].equals("dev")?new String[]{"previous","reactive"}:
+            new String[]{"clean","previous","reactive","updated"};
+        PickupNet net=Arrays.asList(policies).contains("updated")?PickupNet.bundled():null;
         if(Approach.weights==null)throw new IllegalStateException("Comparison requires pickup-v1");
         for(int i=0;i<3;i++){
             var warm=new LiveSim();warm.learned=true;warm.start(1086,true,true);warm.tick();
         }
         try(var out=new PrintWriter(Files.newBufferedWriter(Path.of(args[3]),StandardOpenOption.CREATE_NEW))){
-            out.println("seed,policy,balls,collected,at5,at10,at15,seconds,completed,approaches,wait_s,detours,min_gap,stops,changes,plans,solve_mean_ms,solve_max_ms,solve_over_20,solve_ms");
-            for(int i=0;i<runs;i++)for(int j=0;j<3;j++){
+            out.println(training?Approach.STRESS_HEADER:"seed,policy,balls,collected,at5,at10,at15,seconds,completed,approaches,wait_s,detours,min_gap,stops,changes,plans,solve_mean_ms,solve_max_ms,solve_over_20,solve_ms"+
+                (challenge?",brakes,missed,attempts,drop_frames,deflections,busy,contacts,traffic_stops,recoveries":""));
+            for(int i=0;i<runs;i++)for(int j=0;j<policies.length;j++){
                 var s=new LiveSim();
-                String policy=policies[(i+j)%3];
+                String policy=policies[(i+j)%policies.length];
                 s.learned=!policy.equals("baseline");
                 s.geometric=policy.equals("geometry");
-                s.start(first+i,true,true);
+                if((challenge||training)&&!policy.equals("clean"))
+                    s.challenge(first+i,!policy.equals("previous"),policy.equals("updated")?net:null);
+                else s.start(first+i,true,true);
+                if(training)s.log=out;
                 double total=0,max=0;
                 int changes=0,slow=0;
                 var latencies=new StringJoiner("|");
@@ -27,6 +37,8 @@ final class Comparison {
                     if(!s.done){
                         int old=s.plans;
                         s.tick();
+                        if(s.intake.collected+s.intake.balls.size()!=s.intake.serial)
+                            throw new AssertionError("intake lost a ball");
                         if(old!=s.plans){
                             if(s.ms>20)slow++;
                             latencies.add(String.format(Locale.ROOT,"%.3f",s.ms));
@@ -37,10 +49,21 @@ final class Comparison {
                     if(t%250==0 && t<=750)counts[t/250-1]=s.intake.collected;
                     if(s.done&&t>=750)break;
                 }
-                out.printf(Locale.ROOT,"%d,%s,%d,%d,%d,%d,%d,%.2f,%d,%d,%.2f,%d,%.4f,%d,%d,%d,%.3f,%.3f,%d,%s%n",
+                if(training){
+                    if(out.checkError())throw new IOException("sample write failed");
+                    continue;
+                }
+                out.printf(Locale.ROOT,"%d,%s,%d,%d,%d,%d,%d,%.2f,%d,%d,%.2f,%d,%.4f,%d,%d,%d,%.3f,%.3f,%d,%s",
                         s.seed,policy,s.intake.serial,s.intake.collected,counts[0],counts[1],counts[2],
                         s.elapsed,s.done&&s.guardStops==0&&s.intake.balls.isEmpty()?1:0,s.finished,s.waited,s.detours,s.minGap,
                         s.guardStops,changes,s.plans,total/s.plans,max,slow,latencies);
+                if(challenge){
+                    Stress r=s.stress;
+                    if(r==null)out.print(",0,0,0,0,0,0,0,0,0");
+                    else out.printf(",%d,%d,%d,%d,%d,%d,%d,%d,%d",r.brakes,r.sensor.missed,r.sensor.attempts,
+                        r.sensor.lostFrames,r.roller.rejected,r.roller.crowded,r.roller.contacts,s.status.equals("Traffic guard")?1:0,r.recoveries);
+                }
+                out.println();
                 if(out.checkError())throw new IOException("benchmark write failed");
             }
         }

@@ -12,12 +12,14 @@ final class RaceLog {
     final Map<String,StructArrayLogEntry<Pose2d>> poses=new HashMap<>();
     final Map<String,DoubleLogEntry> numbers=new HashMap<>();
     final StructArrayLogEntry<Translation3d> pieces;
-    final StringLogEntry branches;
+    final StringLogEntry branches,modelStatus,previousStatus;
     long time;
     static final String ROOT="NT:/Sim1086/";
     RaceLog(DataLogWriter log){
         this.log=log;
         pieces=StructArrayLogEntry.create(log,ROOT+"Fuel3d",Translation3d.struct,1);
+        modelStatus=new StringLogEntry(log,ROOT+"Status",1);
+        previousStatus=new StringLogEntry(log,ROOT+"BaselineStatus",1);
         branches=new StringLogEntry(log,ROOT+"Branches",1);
     }
     void put(String name,double[] coords){
@@ -38,7 +40,7 @@ final class RaceLog {
         put("Obstacles",a.obstacles);put("Fuel",LiveSim.poses(a.intake.balls.values()));
         pieces.update(a.intake.balls.values().stream().map(p->new Translation3d(p.x(),p.y(),.075))
                 .toArray(Translation3d[]::new),time);
-        var traffic=a.traffic.poses(r.ticks*LiveSim.DT);
+        var traffic=a.actual().poses(r.ticks*LiveSim.DT);
         put("Opponents",traffic);put("CrossingWest",Arrays.copyOfRange(traffic,0,3));
         put("CrossingEast",Arrays.copyOfRange(traffic,3,6));
         number("Collected",a.intake.collected);number("BaselineCollected",b.intake.collected);
@@ -46,20 +48,30 @@ final class RaceLog {
         number("SelectedFuel",a.chosen);number("BaselineTarget",b.chosen);
         number("ExpectedPickup",a.action==null?-1:a.action.estimate);
         number("Seed",a.seed);number("SolveMs",a.ms);
+        if(r.updated!=null){
+            Stress.metrics(a,"",this::number);Stress.metrics(b,"Baseline",this::number);
+            put("Tracks",LiveSim.poses(a.observed().balls.values()));
+            put("PredictedOpponents",a.traffic.poses(a.elapsed+.55));
+            put("BaselineFuel",LiveSim.poses(b.intake.balls.values()));
+        }
+        modelStatus.update(a.status,time);previousStatus.update(b.status,time);
         branches.update(CompareView.explain(a),time);
     }
     static void export(String[] args)throws Exception{
         long seed=Long.parseLong(args[1]);
         boolean video=args.length>3&&args[3].equals("frames");
         var dir=Files.createDirectory(Path.of(args[2]));
-        var r=new CompareView(seed,video);
-        try(var log=new DataLogWriter(dir.resolve("compare-"+seed+".wpilog").toString());
+        boolean stress=args[0].equals("--stress-record");
+        var r=new CompareView(seed,video,stress);
+        try(var log=new DataLogWriter(dir.resolve((stress?"stress-":"compare-")+seed+".wpilog").toString());
             var trace=new PrintWriter(Files.newBufferedWriter(dir.resolve("trace.csv")))){
             var writer=new RaceLog(log);
-            trace.println("seed,time,plan,baseline_here,rank,target,next,expected,delay,drive,extra,second_wait,second_drive,score,ball,probability,near,lateral,forward,speed,turn,end,hidden");
+            trace.println("seed,time,plan,baseline_here,rank,target,next,expected,delay,drive,extra,second_wait,second_drive,score,ball,probability,near,lateral,forward,speed,turn,end,"+(stress?"closing,slip,dwell,neighbors,age,scatter,":"")+"hidden");
             int last=-1;
             while(true){
                 writer.record(r);
+                // Drain the synchronous native buffer during long, high-rate replays.
+                if(r.ticks%25==0)log.flush();
                 if(last!=r.model.plans&&r.model.decision!=null){
                     last=r.model.plans;
                     write(trace,r.model);
@@ -91,7 +103,7 @@ final class RaceLog {
                         e.getKey()+","+first.probabilities.get(e.getKey()));
                 for(double x:e.getValue())out.print(","+x);
                 var h=new StringJoiner("|");
-                for(double v:Approach.hidden(e.getValue()))h.add(Double.toString(v));
+                for(double v:s.net==null?Approach.hidden(e.getValue()):s.net.hidden(e.getValue()))h.add(Double.toString(v));
                 out.println(","+h);
             }
         }

@@ -10,6 +10,7 @@ import pathplanning.motion.SwerveTrajectory;
 final class Approach {
     static final int INPUTS=6,HIDDEN=12;
     static final String HEADER="seed,plan,ball,anchor,patch,delay,duration,near,lateral,forward,speed,turn,end,picked";
+    static final String STRESS_HEADER=HEADER.replace(",picked",",closing,slip,dwell,neighbors,age,scatter,picked");
     static final double[] weights=load();
     final Map<Integer,double[]> inputs=new LinkedHashMap<>();
     final Map<Integer,Double> probabilities=new LinkedHashMap<>();
@@ -21,6 +22,10 @@ final class Approach {
         this(route,field,plan,anchor,patch,delay,false);
     }
     Approach(SwerveTrajectory route,Pickup field,int plan,int anchor,int patch,double delay,boolean geometric){
+        this(route,field,plan,anchor,patch,delay,geometric,null,null,0);
+    }
+    Approach(SwerveTrajectory route,Pickup field,int plan,int anchor,int patch,double delay,boolean geometric,
+             Observations sensor,PickupNet net,double now){
         this.plan=plan;this.anchor=anchor;this.patch=patch;this.delay=delay;
         duration=route.duration();
         // Predict from the proposed trajectory, never the executed follower or post-action pose.
@@ -31,18 +36,35 @@ final class Approach {
         for(var entry:field.balls.entrySet()){
             Vec2 p=entry.getValue();
             double[] f={Double.POSITIVE_INFINITY,0,0,0,0,0};
+            double closing=0,slip=0,dwell=0,prev=0;
             for(var q:samples){
                 var d=p.subtract(new Vec2(q.x(),q.y())).rotate(-q.headingRadians());
                 double forward=d.x()-.47, lateral=Math.abs(d.y());
                 double distance=Math.hypot(forward,lateral);
+                if(sensor!=null){
+                    if(d.x()>=.44&&d.x()<=.59&&lateral<.335)dwell+=q.timeSec()-prev;
+                    prev=q.timeSec();
+                    if(distance<f[0]){
+                        var v=new Vec2(q.vxMps(),q.vyMps()).rotate(-q.headingRadians());
+                        closing=v.x()-q.omegaRadPerSec()*d.y();
+                        slip=Math.abs(v.y()+q.omegaRadPerSec()*d.x());
+                    }
+                }
                 if(distance<f[0]){
                     f[0]=distance;f[1]=lateral;f[2]=forward;f[3]=q.speedMps();f[4]=Math.abs(q.omegaRadPerSec());
                 }
                 f[5]=distance;
             }
+            if(sensor!=null){
+                f=Arrays.copyOf(f,12);
+                f[6]=closing;f[7]=slip;f[8]=dwell;
+                for(var b:field.balls.values())if(b!=p&&b.subtract(p).norm()<.34)f[9]++;
+                f[10]=sensor.age(entry.getKey(),now);
+                f[11]=sensor.scatter.getOrDefault(entry.getKey(),.06);
+            }
             inputs.put(entry.getKey(),f);
             if(weights!=null){
-                double chance=geometric?(Math.abs(f[2])<=.12&&f[1]<=.345?1.:0.):predict(f);
+                double chance=net!=null?net.predict(f):geometric?(Math.abs(f[2])<=.12&&f[1]<=.345?1.:0.):predict(f);
                 probabilities.put(entry.getKey(),chance);
                 total+=chance;
             }

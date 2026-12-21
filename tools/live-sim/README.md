@@ -1,5 +1,7 @@
 # 1086 live autonomous
 
+**[Start here for the noisy traffic test](STRESS.md)** · Use Stress-Mac.command or Stress-Windows.bat and Stress-AdvantageScope.json for the updated 12-input model. The instructions below cover the earlier clean environment.
+
 [World model comparison, architecture and results](MODEL.md) · Use Compare for two autonomous runs on the same field. Use Start for a single editable field.
 
 Extract the entire folder. Start **Start-Windows.bat** on x64 Windows with WPILib 2026 or **Start-Mac.command** on Apple Silicon with Java 17. Close other localhost NT servers first. No Driver Station, robot or stereo camera required.

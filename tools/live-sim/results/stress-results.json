@@ -1,0 +1,133 @@
+{
+  "layouts": 200,
+  "first": 17000,
+  "last": 17199,
+  "results": {
+    "clean": {
+      "completed": 200,
+      "stops": 0,
+      "traffic_stops": 0,
+      "recoveries": 0,
+      "plans": 1215,
+      "solve_over_20": 0,
+      "missed": 0,
+      "attempts": 0,
+      "balls": 16.47,
+      "at5": 9.285,
+      "at10": 14.74,
+      "at15": 16.295,
+      "collected": 16.47,
+      "brakes": 0.0,
+      "deflections": 0.0,
+      "timeout": 0,
+      "solve_p95": 8.951,
+      "solve_max": 19.225,
+      "capped_seconds": 13.579
+    },
+    "previous": {
+      "completed": 22,
+      "stops": 173,
+      "traffic_stops": 173,
+      "recoveries": 0,
+      "plans": 2243,
+      "solve_over_20": 0,
+      "missed": 74302,
+      "attempts": 301446,
+      "balls": 16.47,
+      "at5": 6.75,
+      "at10": 8.99,
+      "at15": 9.385,
+      "collected": 9.425,
+      "brakes": 0.0,
+      "deflections": 2.8,
+      "timeout": 5,
+      "solve_p95": 9.156,
+      "solve_max": 19.484,
+      "capped_seconds": 54.9658
+    },
+    "reactive": {
+      "completed": 165,
+      "stops": 15,
+      "traffic_stops": 15,
+      "recoveries": 2,
+      "plans": 9883,
+      "solve_over_20": 2,
+      "missed": 162773,
+      "attempts": 681317,
+      "balls": 16.47,
+      "at5": 6.28,
+      "at10": 10.475,
+      "at15": 13.29,
+      "collected": 16.005,
+      "brakes": 3.29,
+      "deflections": 5.025,
+      "timeout": 20,
+      "solve_p95": 7.836,
+      "solve_max": 22.007,
+      "capped_seconds": 29.2957
+    },
+    "updated": {
+      "completed": 180,
+      "stops": 7,
+      "traffic_stops": 7,
+      "recoveries": 2,
+      "plans": 7931,
+      "solve_over_20": 1,
+      "missed": 158040,
+      "attempts": 652136,
+      "balls": 16.47,
+      "at5": 6.405,
+      "at10": 10.93,
+      "at15": 13.79,
+      "collected": 16.32,
+      "brakes": 3.17,
+      "deflections": 3.565,
+      "timeout": 13,
+      "solve_p95": 8.308,
+      "solve_max": 20.249,
+      "capped_seconds": 25.3147
+    }
+  },
+  "paired": {
+    "updated_minus_previous_at15": {
+      "mean": 4.405,
+      "ci95": [
+        3.68,
+        5.095
+      ],
+      "higher": 141,
+      "tied": 31,
+      "lower": 28
+    },
+    "updated_minus_previous_completed": {
+      "mean": 0.79,
+      "ci95": [
+        0.73,
+        0.845
+      ],
+      "higher": 160,
+      "tied": 38,
+      "lower": 2
+    },
+    "updated_minus_reactive_at15": {
+      "mean": 0.5,
+      "ci95": [
+        0.145,
+        0.85
+      ],
+      "higher": 72,
+      "tied": 98,
+      "lower": 30
+    },
+    "updated_minus_reactive_completed": {
+      "mean": 0.075,
+      "ci95": [
+        0.02,
+        0.135
+      ],
+      "higher": 26,
+      "tied": 163,
+      "lower": 11
+    }
+  }
+}
