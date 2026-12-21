@@ -62,10 +62,11 @@ final class RaceLog {
         long seed=Long.parseLong(args[1]);
         boolean video=args.length>3&&args[3].equals("frames");
         var dir=Files.createDirectory(Path.of(args[2]));
-        boolean free=args[0].equals("--free-record");
+        boolean v4=args[0].equals("--v4-record");
+        boolean free=v4||args[0].equals("--free-record");
         boolean stress=free||args[0].equals("--stress-record");
-        var r=new CompareView(seed,video,stress,free);
-        try(var log=new DataLogWriter(dir.resolve((free?"free-":stress?"stress-":"compare-")+seed+".wpilog").toString());
+        var r=new CompareView(seed,video,stress,free,v4);
+        try(var log=new DataLogWriter(dir.resolve((v4?"v4-":free?"free-":stress?"stress-":"compare-")+seed+".wpilog").toString());
             var trace=new PrintWriter(Files.newBufferedWriter(dir.resolve("trace.csv")))){
             var writer=new RaceLog(log);
             trace.println("seed,time,plan,baseline_here,rank,target,next,expected,delay,drive,extra,second_wait,second_drive,score,ball,probability,near,lateral,forward,speed,turn,end,"+(stress?"closing,slip,dwell,neighbors,age,scatter,":"")+(free?"rolling,drag,allowance,shift,horizon,raw,":"")+"hidden");

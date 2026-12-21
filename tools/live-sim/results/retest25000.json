@@ -1,0 +1,81 @@
+{
+  "first": 25000,
+  "last": 25199,
+  "n": 200,
+  "policies": {
+    "v3": {
+      "collected": 14.33,
+      "at15": 12.165,
+      "clears": 65,
+      "stops": 78,
+      "traffic": 78,
+      "timeouts": 57,
+      "plans": 15542,
+      "p95_ms": 4.532,
+      "p99_ms": 8.967,
+      "max_ms": 19.879,
+      "over20": 0,
+      "ticks": 320258,
+      "ticks_over_20": 0,
+      "max_tick_ms": 19.904,
+      "dodges": 2221,
+      "brakes": 1038
+    },
+    "v4": {
+      "collected": 15.02,
+      "at15": 11.475,
+      "clears": 68,
+      "stops": 42,
+      "traffic": 42,
+      "timeouts": 90,
+      "plans": 20958,
+      "p95_ms": 4.737,
+      "p99_ms": 8.97,
+      "max_ms": 19.124,
+      "over20": 0,
+      "ticks": 412178,
+      "ticks_over_20": 0,
+      "max_tick_ms": 19.146,
+      "dodges": 4098,
+      "brakes": 1756
+    }
+  },
+  "v4_minus_v3": {
+    "at15": {
+      "mean": -0.69,
+      "ci95": [
+        -1.205,
+        -0.18
+      ],
+      "positive": 49,
+      "negative": 102
+    },
+    "collected": {
+      "mean": 0.69,
+      "ci95": [
+        0.175,
+        1.235
+      ],
+      "positive": 68,
+      "negative": 52
+    },
+    "completed": {
+      "mean": 0.015,
+      "ci95": [
+        -0.06,
+        0.09
+      ],
+      "positive": 32,
+      "negative": 29
+    },
+    "stops": {
+      "mean": -0.18,
+      "ci95": [
+        -0.265,
+        -0.095
+      ],
+      "positive": 22,
+      "negative": 58
+    }
+  }
+}

@@ -7,11 +7,11 @@ import org.frcworldstate.core.Geometry.Vec2;
  * Key random draws by seed, frame and object so divergence cannot shift either noise stream. */
 final class Observations {
     static final int PERIOD=3, DELAY=3;
-    record Frame(int tick,Map<Integer,Vec2> pieces,double[] lanes,double[] x){
-        Frame(int tick,Map<Integer,Vec2> pieces,double[] lanes){this(tick,pieces,lanes,null);}
+    record Frame(int tick,Map<Integer,Vec2> pieces,double[] lanes,double[] x,Vec2 observer){
+        Frame(int tick,Map<Integer,Vec2> pieces,double[] lanes){this(tick,pieces,lanes,null,null);}
     }
     final Crossings.Estimate robots;
-    final boolean temporal;
+    final boolean temporal,v4;
     final Map<Integer,BallMemory> memory=new HashMap<>();
     Vec2 predict(int id,double time){
         var m=memory.get(id);
@@ -25,8 +25,11 @@ final class Observations {
     int missed,attempts,lostFrames,dropUntil=Integer.MIN_VALUE,lastFrameMisses;
     Observations(long seed){this(seed,false,false);}
     Observations(long seed,boolean free,boolean temporal){
-        this.seed=seed;this.temporal=temporal;
-        robots=free?new Roaming.Estimate():new Crossings.Estimate();
+        this(seed,free,temporal,false,false);
+    }
+    Observations(long seed,boolean free,boolean temporal,boolean v4,boolean turns){
+        this.v4=v4;this.seed=seed;this.temporal=temporal;
+        robots=turns?new TurnEstimate():free?new Roaming.Estimate():new Crossings.Estimate();
     }
     private Random noise(int tick,int id){
         return new Random((seed*0xBB67AE8584CAA73BL)^(tick*0x9E3779B97F4A7C15L)^(id*0x45d9f3bL));
@@ -57,7 +60,7 @@ final class Observations {
             lanes[i]=truth.at(i,tick*LiveSim.DT).y()+.023*n.nextGaussian();
         }
         lastFrameMisses=missed-before;
-        queue.add(new Frame(tick,detections,lanes,x));
+        queue.add(new Frame(tick,detections,lanes,x,observer));
     }
     void deliver(int tick){
         while(!queue.isEmpty()&&queue.peek().tick+DELAY<=tick){
@@ -72,8 +75,8 @@ final class Observations {
                 if(confirmed.contains(id))continue;
                 Vec2 z=e.getValue(),old=tracks.balls.get(id);
                 if(temporal){
-                    var m=memory.computeIfAbsent(id,k->new BallMemory());
-                    m.accept(t,z);
+                    var m=memory.computeIfAbsent(id,k->new BallMemory(v4));
+                    m.observe(t,z,f.observer);
                     tracks.balls.put(id,m.at(t));scatter.put(id,m.fit.residual());seen.put(id,m.last);
                     continue;
                 }
@@ -96,9 +99,15 @@ final class Observations {
         confirmed.add(id);tracks.balls.remove(id);memory.remove(id);
     }
     double age(int id,double now){return now-seen.getOrDefault(id,now);}
+    private Vec2 prior,drive=Roller.ZERO;
     void update(int tick,Pickup field,Traffic truth,Vec2 position){
         if(tick%PERIOD==0)capture(tick,field,truth,position);
         deliver(tick);
-        if(temporal)for(var m:memory.values())m.assess(tick*LiveSim.DT,position,robots);
+        if(v4&&tick%PERIOD==0){
+            if(prior!=null)drive=position.subtract(prior).scale(1/(PERIOD*LiveSim.DT));
+            prior=position;
+        }
+        if(temporal)for(var m:memory.values())m.assess(tick*LiveSim.DT,position,robots,drive);
+        if(v4)tracks.balls.replaceAll((id,p)->memory.get(id).at(tick*LiveSim.DT));
     }
 }

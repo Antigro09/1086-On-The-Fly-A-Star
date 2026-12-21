@@ -11,13 +11,17 @@ final class CompareView {
     final Display display;
     final PickupNet updated;
     boolean paused=true;
-    final boolean free;
+    final boolean free,v4;
     final Readback readback=new Readback();
     int ticks;
     CompareView(long seed,boolean graphics,boolean stress)throws Exception{
         this(seed,graphics,stress,false);
     }
     CompareView(long seed,boolean graphics,boolean stress,boolean free)throws Exception{
+        this(seed,graphics,stress,free,false);
+    }
+    CompareView(long seed,boolean graphics,boolean stress,boolean free,boolean v4)throws Exception{
+        this.v4=v4;
         this.free=free;
         updated=stress||free?PickupNet.bundled():null;
         if(Approach.weights==null)throw new IllegalStateException("Missing pickup forecast weights");
@@ -28,7 +32,8 @@ final class CompareView {
         ticks=0;
         model.learned=true;
         for(var s:List.of(model,old)){
-            if(free)s.roaming(seed,s==model,updated);
+            if(v4&&s==model)s.experiment(seed,updated,true,true);
+            else if(free)s.roaming(seed,v4||s==model,updated);
             else if(updated!=null)s.challenge(seed,s==model,s==model?updated:null);
             else s.start(seed,true,true);
             s.plans=0;
@@ -123,7 +128,7 @@ final class CompareView {
             c.translate(0,-Display.TOP);
             display.draw(c,s,720,Display.HEIGHT+Display.TOP+Display.BOTTOM);
             c.dispose();
-            String label=free?(s==model?"V3   /   Motion memory":"V2   /   Static targets"):updated!=null?(s==model?"V2   /   Adaptive":"V1   /   Previous"):(s==model?"World model":"Original selector");
+            String label=v4?(s==model?"V4   /   Contact forecast":"V3   /   Motion memory"):free?(s==model?"V3   /   Motion memory":"V2   /   Static targets"):updated!=null?(s==model?"V2   /   Adaptive":"V1   /   Previous"):(s==model?"World model":"Original selector");
             heading(g,s,row,label,s==model?Display.MINT:Color.ORANGE);
             if(updated!=null){
                 g.setColor(new Color(12,20,34,230));g.fillRoundRect(9,row+42,369,23,10,10);
@@ -146,7 +151,7 @@ final class CompareView {
             msg=Math.abs(lead)<.001?"Tie":Display.fmt("%s finished %.2f s earlier",lead>0?"World model":"Original selector",Math.abs(lead));
         }
         if(updated!=null && ended()){
-            msg=Display.fmt(free?"Final    •    V3   %d / %d    •    V2   %d / %d    •    %s":"Final    •    V2   %d / %d    •    V1   %d / %d    •    %s",model.intake.collected,
+            msg=Display.fmt(v4?"Final    •    V4   %d / %d    •    V3   %d / %d    •    %s":free?"Final    •    V3   %d / %d    •    V2   %d / %d    •    %s":"Final    •    V2   %d / %d    •    V1   %d / %d    •    %s",model.intake.collected,
                 model.intake.serial,old.intake.collected,old.intake.serial,ticks>=3000?"Time limit":"Run ended");
         }
         g.drawString(msg,158,row+24);
@@ -155,11 +160,12 @@ final class CompareView {
 
     static void show(String[] args)throws Exception{
         boolean stress=args[0].equals("--stress");
-        var race=new CompareView(args.length>1?Long.parseLong(args[1]):8107,true,stress,args[0].equals("--free"));
+        boolean v4=args[0].equals("--v4");
+        var race=new CompareView(args.length>1?Long.parseLong(args[1]):8107,true,stress,v4||args[0].equals("--free"),v4);
         var feed=new LiveSim.Feed();
         Runtime.getRuntime().addShutdownHook(new Thread(feed::close));
         SwingUtilities.invokeLater(()->{
-            var frame=new JFrame(race.free?"1086   /   V3 vs V2   ·   Free motion   ·   Desktop only":stress?"1086   /   Uncertain crossings   ·   Desktop only":"1086   /   Model vs original   ·   Desktop only");
+            var frame=new JFrame(v4?"1086   /   V4 vs V3   ·   Forecasts and traffic   ·   Desktop only":race.free?"1086   /   V3 vs V2   ·   Free motion   ·   Desktop only":stress?"1086   /   Uncertain crossings   ·   Desktop only":"1086   /   Model vs original   ·   Desktop only");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             var fields=new JPanel(){
                 protected void paintComponent(Graphics g){race.draw(g,getWidth(),getHeight());}

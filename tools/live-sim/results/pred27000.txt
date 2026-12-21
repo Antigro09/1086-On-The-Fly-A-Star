@@ -1,0 +1,2 @@
+Opponent forecasts at 320 ms 522100, v3 0.422760 m, v4 0.379393 m RMSE
+Eligible 503999, missing track 31, picked up or run ended 16515, scored 487453

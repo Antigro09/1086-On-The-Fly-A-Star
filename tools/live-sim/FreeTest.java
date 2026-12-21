@@ -27,7 +27,7 @@ final class FreeTest {
         for(int k=0;k<=15;k+=3){
             double t=k*DT;
             sensor.queue.add(new Observations.Frame(k,Map.of(1,point(2+2*t-1.1*t*t,2)),
-                new double[]{3,4},new double[]{6+t,9}));
+                new double[]{3,4},new double[]{6+t,9},null));
             sensor.deliver(k+3);
         }
         var m=sensor.memory.get(1);

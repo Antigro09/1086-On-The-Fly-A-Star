@@ -19,7 +19,8 @@ def summarize(filename):
             d[key] = row
             if int(row['collected']) > int(row['balls']) or float(row['min_gap']) < .025:
                 raise ValueError("invalid run")
-    base = policies["v2"]
+    current, previous = ("v4", "v3") if "v4" in policies else ("v3", "v2")
+    base = policies[previous]
     result = dict(first=min(base), last=max(base), n=len(base), policies={})
     for name, rows in policies.items():
         if rows.keys() != base.keys() or any(r['balls'] != base[k]['balls'] for k, r in rows.items()):
@@ -35,13 +36,18 @@ def summarize(filename):
             timeouts=len(rows)-total("completed")-total("stops"), plans=len(latency),
             p95_ms=latency[math.ceil(.95*len(latency))-1], p99_ms=latency[math.ceil(.99*len(latency))-1],
             max_ms=latency[-1], over20=total("solve_over_20"))
+        if "ticks" in rows[min(base)]:
+            result["policies"][name].update(
+                ticks=total('ticks'), ticks_over_20=total('ticks_over_20'),
+                max_tick_ms=max(float(r["tick_max_ms"]) for r in rows.values()),
+                dodges=total("dodges"), brakes=total("brakes"))
     rng = random.Random(1086)
-    for comparator in ["v2", "evasion"]:
+    for comparator in ([previous, "avoidance", "tracking"] if current == "v4" else [previous,"evasion"]):
         if comparator not in policies:
             continue
-        comparison = result["v3_minus_"+comparator] = {}
+        comparison = result[current+"_minus_"+comparator] = {}
         for m in ["at15", "collected", "completed", "stops"]:
-            diffs = [int(policies["v3"][k][m])-int(policies[comparator][k][m]) for k in sorted(base)]
+            diffs = [int(policies[current][k][m])-int(policies[comparator][k][m]) for k in sorted(base)]
             reps = sorted(sum(rng.choices(diffs, k=len(diffs)))/len(diffs) for _ in range(10000))
             comparison[m] = dict(mean=mean(diffs), ci95=[reps[249], reps[9749]],
                                  positive=sum(x>0 for x in diffs), negative=sum(x<0 for x in diffs))

@@ -52,7 +52,7 @@ final class Roaming extends Traffic {
     }
 
     /** Same alpha-beta update as V2, independently on each axis. */
-    static final class Estimate extends Crossings.Estimate {
+    static class Estimate extends Crossings.Estimate {
         final Vec2[] p={Roller.ZERO,Roller.ZERO},v=p.clone();
         final double[] last={Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY},error={.08,.08};
         void accept(int i,Vec2 z,double time){

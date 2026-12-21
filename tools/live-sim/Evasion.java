@@ -6,6 +6,7 @@ import static frc.robot.kitbot.LiveSim.*;
 /** Shared 2D adaptation of V2's crossing check. V3 also evaluates lateral escape
  * when an approaching robot would sweep over the braking position. */
 final class Evasion {
+    private static final int[] BURSTS={6,12,18},FLEX={3,6,9,12,18};
     Vec2 steering;
     boolean adaptive;
     int dodges,reaims;
@@ -20,6 +21,7 @@ final class Evasion {
         return min;
     }
     void monitor(LiveSim s){
+        boolean flexible=s.traffic instanceof TurnEstimate;
         boolean escaping=steering!=null;
         steering=null;
         if(s.stress.recovering())return;
@@ -53,7 +55,7 @@ final class Evasion {
         boolean room=FuelPlanner.clear(arena,start,start.add(v.scale(.5*stopTime)),map,1);
         if(adaptive&&!stale&&stop<0&&drive<0){
             double best=Math.max(stop,drive);
-            for(int k=0;k<16;k++)for(int burst:new int[]{6,12,18}){
+            for(int k=0;k<16;k++)for(int burst:flexible?FLEX:BURSTS){
                 var dir=FuelPlanner.unit(k*Math.PI/8);
                 // Keep an executable full brake from the very next 20 ms pose.
                 // A clear 1 s evasive arc alone is insufficient if sensing drops out.
@@ -63,16 +65,21 @@ final class Evasion {
                 if(!FuelPlanner.clear(arena,start,after,map,1)||!FuelPlanner.clear(arena,after,halt,map,1))continue;
                 var p=start;
                 var vel=v;
-                double min=100;
+                double min=100,space=0;
                 for(int j=1;j<=18;j++){
                     var u=j<=burst?Roaming.limit(vel.add(dir.scale(A*.06)),Math.max(3.2,speed))
                         :Roaming.limit(vel,Math.max(0,vel.norm()-A*.06));
                     var q=p.add(vel.add(u).scale(.03));
                     if(!FuelPlanner.clear(arena,p,q,map,1)){min=-100;break;}
-                    min=Math.min(min,gap(s,q,j*.06));
-                    if(min<=best)break;
+                    double margin=gap(s,q,j*.06);
+                    min=Math.min(min,margin);
+                    // The first few steps can share the same tightest clearance.
+                    // Use the following space to pick a way out of that pinch.
+                    if(flexible)space+=Math.max(-1,Math.min(1,margin))*.009;
+                    if(min+(flexible?.162:0)<=best)break;
                     p=q;vel=u;
                 }
+                if(flexible)min+=space;
                 if(min>best&&FuelPlanner.clear(arena,p,p.add(vel.scale(.5*vel.norm()/A)),map,1)){
                     best=min;steering=step;
                 }

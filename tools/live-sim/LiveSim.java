@@ -43,6 +43,10 @@ public final class LiveSim {
         learned=true;start(seed,true,true);
         stress=new Stress(this,true,true,temporal);this.net=net;
     }
+    void experiment(long seed,PickupNet net,boolean tracking,boolean turns){
+        learned=true;start(seed,true,true);
+        stress=new Stress(this,true,true,true,tracking,turns);this.net=net;
+    }
     Vec2 predict(int id,double ahead){
         return temporal()?stress.sensor.predict(id,elapsed+ahead):observed().balls.get(id);
     }
@@ -400,11 +404,12 @@ public final class LiveSim {
         }
     }
     public static void main(String[] args)throws Exception{
-        if(args.length>0&&args[0].equals("--accuracy")){Accuracy.run(args);return;}
-        if(args.length>0&&List.of("--versus","--stress","--free").contains(args[0])){CompareView.show(args);return;}
-        if(args.length>0&&List.of("--record","--stress-record","--free-record").contains(args[0])){RaceLog.export(args);return;}
-        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();StressTest.run();FreeTest.run();return;}
-        if(args.length>0&&List.of("--compare","--samples","--stress-test","--free-test").contains(args[0])){Comparison.batch(args);return;}
+        if(args.length>0&&args[0].equals("--guards")){GuardAudit.run(args);return;}
+        if(args.length>0&&List.of("--accuracy","--accuracy4").contains(args[0])){Accuracy.run(args);return;}
+        if(args.length>0&&List.of("--versus","--stress","--free","--v4").contains(args[0])){CompareView.show(args);return;}
+        if(args.length>0&&List.of("--record","--stress-record","--free-record","--v4-record").contains(args[0])){RaceLog.export(args);return;}
+        if(Arrays.asList(args).contains("--test")){test();Batch.test();Rollout.test();StressTest.run();FreeTest.run();ForecastTest.run();return;}
+        if(args.length>0&&List.of("--compare","--samples","--stress-test","--free-test","--v4-test").contains(args[0])){Comparison.batch(args);return;}
         if(args.length>0&&args[0].equals("--batch")){Batch.run(args);return;}
         if(args.length>0&&args[0].equals("--replay")){Batch.replay(args);return;}
         var feed=new Feed();

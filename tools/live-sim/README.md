@@ -1,5 +1,7 @@
 # 1086 live autonomous
 
+**[V4 accuracy and traffic vs V3](V4.md)** · Start with V4-Mac.command or V4-Windows.bat and V4-AdvantageScope.json. Inspect seed 25188 at 8.58 s, then 27051 at 13.96 s.
+
 **[V3 motion memory vs V2](FREE.md)** · Start with Free-Mac.command or Free-Windows.bat and Free-AdvantageScope.json for roaming robots, rolling FUEL and forecast errors.
 
 **[Lane-based noisy traffic test](STRESS.md)** · Use Stress-Mac.command or Stress-Windows.bat and Stress-AdvantageScope.json for the updated 12-input model. The instructions below cover the earlier clean environment.

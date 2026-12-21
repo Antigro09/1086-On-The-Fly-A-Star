@@ -17,9 +17,12 @@ final class Stress {
         this(s,reactive,false,false);
     }
     Stress(LiveSim s,boolean reactive,boolean free,boolean temporal){
+        this(s,reactive,free,temporal,false,false);
+    }
+    Stress(LiveSim s,boolean reactive,boolean free,boolean temporal,boolean tracking,boolean turns){
         this.reactive=reactive;this.free=free;
         truth=free?new Roaming(s.seed,s.map()):new Crossings(s.seed);
-        sensor=new Observations(s.seed,free,temporal);
+        sensor=new Observations(s.seed,free,temporal,tracking,turns);
         avoid=free?new Evasion():null;
         if(free)avoid.adaptive=temporal;
         if(free)roller.startFree(s.seed,truth,s.intake);
