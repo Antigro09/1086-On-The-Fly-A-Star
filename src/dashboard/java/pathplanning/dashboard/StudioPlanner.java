@@ -25,7 +25,7 @@ final class StudioPlanner {
     boolean enabled() { return selector != null; }
 
     ObjectNode info() {
-        var info=object().put("studio",2).put("kitbot",enabled());
+        var info=object().put("studio",2).put("monitor",2).put("kitbot",enabled());
         info.set("rebuilt",MAPPER.valueToTree(SwerveModel.rebuilt()));
         info.set("practice",MAPPER.valueToTree(SwerveModel.practice()));
         return info;

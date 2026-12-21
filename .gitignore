@@ -9,3 +9,4 @@ out/
 docs/evidence/mac-benchmark/
 docs/evidence/dashboard/
 __pycache__/
+*.wpilog

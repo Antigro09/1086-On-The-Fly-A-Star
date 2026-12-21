@@ -1,5 +1,9 @@
 # 1086 A* Studio and planner
 
+[Decision monitor notes](docs/Decision-Monitor.md) · [Live setup and replay](docs/Studio.md#replay-and-live-monitoring)
+
+Double-click **Watch Kitbot.command** on the Mac for read-only NT4 telemetry at [Robot](http://127.0.0.1:8087/studio#robot). Try [Target choice](http://127.0.0.1:8087/studio#choice) on that same server for a desktop replay with a cluster, crossing and target switch. Both views are passive.
+
 [Open Studio on this computer](http://127.0.0.1:8086/studio) · [Home setup and data flow](https://github.com/Antigro09/Custom-Vision/blob/codex/home-vision/docs/HOME.md) · [Editor, physics and field setup](docs/Studio.md) · [20 ms benchmark and kitbot timing](../FRC-Swerve-Kitbot/docs/TIMING.md)
 
 On macOS double-click **Open A-Star.command**. For an explicit kitbot-enabled build run `./gradlew --offline -PkitbotStudio=../FRC-Swerve-Kitbot studioJar`, then `java -Xmx160m -jar build/libs/AStar-Studio.jar --port 8086`. The original Field Lab remains at `/`. The editor and telemetry bridge are laptop tools and cannot command a drivetrain.

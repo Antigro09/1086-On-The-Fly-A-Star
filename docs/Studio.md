@@ -47,8 +47,40 @@ Studio uses a bounded Java solver. The [model](../src/main/java/pathplanning/mot
 
 **Replay** starts with an actual Java practice-controller test against a synthetic drive. It holds for an obstruction, resumes and reaches `ARRIVED_NO_INTAKE`. Import a kitbot WPILOG up to 256 MiB, 24,000 display snapshots and 120,000 records per timing stream. Only compact Studio packets go to the loopback decoder. Timing arrays stay in the page. **Log timing** appears when those records exist.
 
-**Robot** subscribes to the local bridge. From the planner folder, with Studio running and the laptop on the team practice network, use `./tools/robot_bridge.py --server 10.10.86.2` or your configured NT server address. The script uses pyntcore, including the sibling Custom-Vision virtual environment where available. The bridge subscribes to `/Kitbot/StudioV1`. It never sends a command. A route expires before its validity end. Whole snapshots expire after 250 ms. Never diagnose a current robot solely from a paused replay.
+**Target choice** uses [a separate synthetic kitbot test](https://github.com/Antigro09/FRC-Swerve-Kitbot/blob/main/src/test/java/frc/robot/kitbot/DecisionMonitorTest.java). The test supplies observations. The Java controller selects targets and computes paths. Click a ball or a ranking row to see the other IDs counted in that group. The yellow outline marks the selected group. Mint traces the current path to stand-off. Orange traces odometry. Fixed obstacles have solid borders, depth envelopes have dashed borders and the dotted rings add one reported position sigma to the FUEL marker. Sampled paths are for display only.
+
+An ETA appears only after a feasible timed solve. Score is weighted FUEL per second with a 12% bonus for staying on the previous target. A ≤ value is an optimistic bound. A blocked approach, a ball inside stand-off, an edge violation and an occlusion have separate explanations. Target groups can overlap. The plan count includes only changes to the source frame observed by this viewer. Several solves can occur between samples.
+
+Use the lower arrows to step samples, the upper arrows to jump between decisions, or drag on the decision strip. Keyboard shortcuts are Left/Right for samples and Shift+Left/Right for decisions. Open [the test notes](Decision-Monitor.md) for timestamps.
+
+**Robot** reads the team NT4 server via a local bridge. On the Mac connect to the team network and double-click [Watch Kitbot.command](../Watch%20Kitbot.command). It opens [Robot](http://127.0.0.1:8087/studio#robot) and leaves earlier editor instances alone. Keep the terminal open. Control-C stops only the processes launched by that window. Override the address with `STUDIO_SERVER` and port with `STUDIO_PORT` if needed. Studio uses Java 17 and the cached Gradle dependencies. The subscriber needs pyntcore and can use the sibling Custom-Vision virtual environment. With an existing Studio server, run `./tools/robot_bridge.py --server 10.10.86.2 --port 8086` against its port.
+
+| Stage | What crosses the boundary |
+| --- | --- |
+| Vision to kitbot | Tracked FUEL in metres, uncertainties, capture time, corridor state and obstacle discs. Field conversion uses the pose sampled at capture. A blocked corridor cancels the route. A mapped obstacle is shown only if it has coordinates. |
+| Planner to StudioWire | The actual selected path, anchor and companion IDs, timed trials, skipped bounds, rejection reasons, speed, pose and field geometry. The display never requests an extra solve. |
+| NT4 to laptop | Prefer `/Kitbot/StudioV2` raw data. V1 remains available for existing installs. For healthy MANUAL V1 frames, recent `/SmartDashboard/Home/PracticeField/Robot` samples supply local odometry only. A V1 log and a V2 log entry with the same FPGA timestamp yield one V2 frame. |
+| Laptop to browser | Only loopback HTTP. The subscriber sends snapshots to local Studio and writes nothing to the robot. The viewer drops the whole decision on expiry (at most 110 ms) and drops stale telemetry at 250 ms. The history strip can still show earlier states. **Review last 10 s** opens an in-memory copy in Replay. Return to Robot to see fresh packets. |
+
+There is no field overlay without a measured map and origin. A TRACK frame can show pixel direction and counts without inventing a range. A local position near zero is not evidence that the robot is at a competition field origin. **Drive request** reflects the controller output. Use Driver Station for enable state. In SHADOW the plan is advisory. No Studio control enables the robot.
+
+One V2 snapshot fits 32 KiB. If a complete scene will not fit, the viewer withholds its geometry together and reports the full observation counts. No balls are removed from the controller. The V1 compatibility packet reports `USE_STUDIO_V2` for a dense scene.
 
 ## Developer checks
+
+To run a full monitor test, use a separate local server and a fresh file path. These commands assume the sibling kitbot repo is staged, the kitbot-enabled Studio jar has been built and the browser dependencies below are present. Keep real NT bridges off the test port.
+
+```sh
+# First terminal, from the Studio checkout
+STUDIO_PORT=18088 STUDIO_NO_OPEN=1 "./Open A-Star.command"
+
+# Second terminal, from the same checkout
+export STUDIO_LOG="$PWD/build/monitor-test.wpilog" STUDIO_PORT=18088
+./gradlew --offline -p ../FRC-Swerve-Kitbot test -Dfrc.studio.export="$STUDIO_LOG"
+../Custom-Vision/.venv/bin/python tools/test_robot_bridge.py "$STUDIO_LOG" --port "$STUDIO_PORT"
+node tools/studio-monitor.cjs
+```
+
+The Python check starts a local NT4 test server and publishes only on that isolated instance. The browser check drives the test server locally. To refresh the built-in synthetic recording, pass `-Dfrc.decisions.export=/absolute/new/path.txt` to the kitbot test and review the result before replacing `src/dashboard/resources/dashboard/decision-demo.txt`. Timing samples can vary across machines. Keep real WPILOGs local.
 
 The main check tasks run geometry, timing, swerve and adapter tests. For the optional browser tests install `playwright-core` locally and set `CHROME` to the Chrome executable. Run `node tools/studio-browser.cjs` and `node tools/studio-latency.cjs` with Studio running. `STUDIO_PORT` defaults to 8086. For the imported recording test set `STUDIO_LOG` to the file exported by the desktop kitbot test. Set `STUDIO_TIMING=1` when it contains the synthetic timing channels. Set `STUDIO_SETTINGS` to a compatible PathPlanner settings file for import checks. `SCREENSHOTS` is an optional existing output directory.

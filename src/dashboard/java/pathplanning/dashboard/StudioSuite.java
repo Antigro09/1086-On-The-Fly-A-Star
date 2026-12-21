@@ -95,6 +95,80 @@ final class StudioSuite {
         check(!feed.get().get("connected").asBoolean(),"stale feed cleared");
         rejects(()->StudioFeed.decode("AAA="));
         rejects(()->feed.ingest(event.deepCopy().put("ageUs",-1)));
+        decisionMonitor();
         System.out.println("StudioSuite PASS, automatic kitbot selector = "+s.enabled());
+    }
+
+    private static void decisionMonitor() throws Exception {
+        var clock=new AtomicLong(0);
+        var feed=new StudioFeed(clock::get);
+        var legacy=ByteBuffer.allocate(41);
+        legacy.putInt(0x41313031).putLong(1_000_000).putLong(0).putInt(0x01010000)
+            .putFloat(0).putFloat(0).put((byte)8).put("DISARMED".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        var event=object().put("packet",Base64.getEncoder().encodeToString(legacy.array())).put("ageUs",10_000);
+        var odom=event.putObject("local").put("stamp",810_000).put("x",.4).put("y",-1).put("a",.1);
+        feed.ingest(event);
+        check(feed.get().has("odom") && !feed.get().has("start") && !feed.get().has("w"),
+              "MANUAL odometry must never create a field");
+        clock.addAndGet(50_000_000);
+        check(feed.get().path("connected").asBoolean() && !feed.get().has("odom"),
+              "independent Field2d expiry");
+        feed.ingest(object().put("clear",true));
+        odom.put("stamp",1_010_001);
+        rejects(()->feed.ingest(event));
+        odom.put("stamp",760_000);
+        rejects(()->feed.ingest(event));
+
+        String chosen=null;
+        boolean stopped=false,single=false,recovered=false;
+        long stamp=0;
+        try(var file=StudioSuite.class.getResourceAsStream("/dashboard/decision-demo.txt")) {
+            check(file!=null,"packaged controller replay");
+            for(String row:new String(file.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()) {
+                var f=StudioFeed.decode(row);
+                check(f.path("version").asInt()==2 && f.path("stamp").asLong()>stamp,"ordered V2 snapshots");
+                stamp=f.path("stamp").asLong();
+                if(f.path("status").asText().equals("BLOCKED")) {
+                    check(chosen!=null && f.get("path").isEmpty() && !f.has("comparison") && !f.get("applied").asBoolean(),
+                          "stop drops route and rankings");
+                    check(f.get("blocks").size()==2 && f.get("blocks").get(1).get("dynamic").asBoolean()
+                          && Math.abs(f.get("blocks").get(1).get("x").asDouble()-1.95)<.001,
+                          "depth overlay transformed at capture");
+                    stopped=true;
+                }
+                if(f.path("id").asLong()==2 && f.path("count").asInt()==4) {
+                    if(chosen==null)chosen=row;
+                    if(single)recovered=true;
+                }
+                if(stopped && f.path("id").asLong()==1) {
+                    for(var trial:f.get("comparison")) {
+                        if(trial.get("id").asLong()==2 && trial.get("status").asText().equals("OBSTRUCTED"))single=true;
+                    }
+                }
+            }
+        }
+        check(recovered,"group, stop, alternate anchor, group");
+        var packet=object().put("packet",chosen).put("ageUs",0);
+        rejects(()->feed.ingest(packet.deepCopy().set("local",odom)));
+        feed.ingest(packet);
+        var frame=feed.get();
+        check(frame.has("comparison") && frame.get("comparison").size()==6,"live rankings");
+        clock.addAndGet(frame.get("ttl").longValue()*1000);
+        var expired=feed.get();
+        check(expired.path("expired").asBoolean() && expired.get("path").isEmpty() && !expired.has("comparison")
+              && !expired.has("sequence") && expired.get("id").asLong()==-1 && expired.get("balls").size()==6,
+              "expire the whole decision before the pose");
+        byte[] raw=Base64.getDecoder().decode(chosen);
+        rejects(()->StudioFeed.decode(Base64.getEncoder().encodeToString(java.util.Arrays.copyOf(raw,raw.length-1))));
+        int size=0;
+        for(var trial:frame.get("comparison"))size+=22+8*Math.max(0,trial.path("count").asInt()-1);
+        int first=raw.length-size;
+        check(ByteBuffer.wrap(raw).getLong(first)==2,"first row is winner in this scenario");
+        // A winning anchor may not count itself twice or claim a different score.
+        ByteBuffer.wrap(raw).putLong(first+22,2);
+        rejects(()->StudioFeed.decode(Base64.getEncoder().encodeToString(raw)));
+        var changed=Base64.getDecoder().decode(chosen);
+        ByteBuffer.wrap(changed).putFloat(first+18,.001f);
+        rejects(()->StudioFeed.decode(Base64.getEncoder().encodeToString(changed)));
     }
 }

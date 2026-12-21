@@ -326,7 +326,15 @@ async function boot(){
     if(!hasSelector)$('auto').title='Build with the kitbot project to enable automatic selection.';
     motionFields();
     for(const key of ['season','patch','slalom','home','lane','wall'])projects.set(key,preset(key));
-    openProject('season');
+    const navigate=()=>{
+      const page=location.hash.slice(1);
+      return switchTab(page==='robot'?'robot':['choice','replay'].includes(page)?'replay':'plan',page==='choice'?'choice':'route');
+    };
+    addEventListener('hashchange',navigate);
+    if(['choice','robot','replay'].includes(location.hash.slice(1))){
+      scene=projects.get('season');refreshPaths();fillModel();
+      await navigate();
+    }else openProject('season');
   }catch(e){error=e.message;notice(error);console.error(e)}
 }
 boot();

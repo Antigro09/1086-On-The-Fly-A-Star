@@ -46,7 +46,7 @@ const layouts = {
 const practice = {...layouts.lane,blocks:[{x:2.35,y:2,r:.15}]};
 const canvas=$('field'), ctx=canvas.getContext('2d');
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-const fmt=(v,digits=2)=>Number.isFinite(v)?v.toFixed(digits):'—';
+const fmt=(v,digits=2)=>Number.isFinite(v)?v.toFixed(digits).replace(/^-0(\.0+)?$/,'0$1'):'—';
 const pretty=s=>s? s[0]+s.slice(1).toLowerCase().replaceAll('_',' '):'—';
 const check=(ok,message)=>{if(!ok)throw new Error(message)};
 const isPlan=()=>tab==='plan';
@@ -69,10 +69,10 @@ const modeDetails={
 };
 function current(){
   if(isPlan()) return {field:scene,result:plan};
-  if(tab==='robot') return {field:robot?.w?robot:null,result:robot};
+  if(tab==='robot') return {field:robot?.w&&robot.origin&&robot.start?robot:null,result:robot};
   const r=replay[cursor];
   if(!r) return {};
-  return r.imported?{field:r.w?r:null,result:r}:{field:{...practice,start:r.start},result:r};
+  return r.version?{field:r.w&&r.origin&&r.start?r:null,result:r}:{field:{...practice,start:r.start},result:r};
 }
 function updateButtons(group,name,key){
   document.querySelectorAll(group).forEach(el=>el.setAttribute('aria-pressed',String(el.dataset[name]===key)));
@@ -91,13 +91,6 @@ function show(x){
   setTimeout(()=>{if(lastMessage===x){lastMessage='';render()}},3800);
 }
 function badge(x,bad=false){setText('badge',x);$('badge').classList.toggle('alert',bad)}
-function facts(values){
-  $('facts').replaceChildren();
-  for(const [k,v] of Object.entries(values)){
-    const key=document.createElement('dt'),value=document.createElement('dd');
-    key.textContent=k;value.textContent=v;$('facts').append(key,value);
-  }
-}
 function render(){
   const {field:f,result:r}=current(),live=tab==='robot';
   const t=r?.motion;
@@ -113,7 +106,7 @@ function render(){
   $('millis').hidden=r?.ms==null&&!timings;
   $('millis').disabled=!isPlan()&&!timings;
   $('millis').title=isPlan()?'Benchmark this path on this computer':timings?'View recorded timing':'Latest robot solve';
-  setText('millis',timings?'Log timing':r?.ms!=null?fmt(r.ms,2)+' ms solve':'');
+  setText('millis',timings?'Log timing':r?.ms!=null?fmt(r.ms,2)+(isPlan()?' ms solve':' ms last solve'):'');
   setText('nodes',r?.trace?.length?r.trace.length+' expanded':'');
   setText('curveName',t?t.continuity==='TURN'?'In-place turn':t.continuity+' cubic Bézier':'');
   setText('meters',t?fmt(r.length)+' m':r?.eta?fmt(r.eta)+' s ETA':'');
@@ -140,24 +133,7 @@ function render(){
     if(searchMode()&&!r?.trace.length&&!pending)$('track').value='motion';
     if(searchMode()&&r)setText('nodes',traceCursor+' / '+r.trace.length+' expanded');
   }else{
-    setText('source',live?'Robot telemetry':'Recording');
-    setText('sceneTitle',live?'Robot · read only':replayName);
-    const halted=['BLOCKED','UNKNOWN_DEPTH','OCCUPIED','BRAKE_CLEARANCE'].includes(r?.status);
-    badge(live?!r?'Offline':r.mode:!r?'Loading':playing?'Playing':'Paused',halted);
-    setText('telemetry',r?pretty(r.status):live?'No robot connection':'Reading frames');
-    setText('record',live?'Read only':replayName);
-    setText('description',r?.id>0?'Fuel '+r.id+' · '+r.count+' in reach':r?.expired?'Route expired':
-      r?.pixels!=null?r.pixels+' detected · '+r.metric+' ranged':modeDetails[r?.status]||'No active route');
-    msg=msg||modeDetails[r?.status]||'';
-    if(live&&r?.expired)msg='Route expired · waiting for a new plan';
-    setText('context',live?r?'This connection only displays telemetry. The driver and robot retain control.':
-      'Connect the read-only NT4 bridge when the roboRIO is available. Help has the command.':
-      r?.imported?'Recorded snapshots from the kitbot. No commands are sent.':
-      'Desktop test using synthetic observations. A crossing interrupts the approach at 1.40 s. The chassis has no intake.');
-    const common={'Position':r?.start?fmt(r.start.x)+', '+fmt(r.start.y)+' m':'—','Heading':r?.start?fmt(r.start.a*degree,1)+'°':'—'};
-    facts(live?{'Mode':r?.mode||'—',...common,'Auto armed':r?r.armed?'Yes':'No':'—','Drive request':r?r.applied?'Accepted':'Held':'—','Feed age':r?fmt(r.ageMs,0)+' ms':'—'}:
-      {'Source':r?.imported?'WPILOG':'Desktop test','Frame':replay.length?(cursor+1)+' / '+replay.length:'—',...common});
-    hint(live?'Read-only telemetry. Stale paths and snapshots expire automatically.':'Scrub the recording to inspect each decision.');
+    msg=renderMonitor(r,f,live,msg);
   }
   notice(msg);timeline();drawSoon();
 }
@@ -193,7 +169,7 @@ function seek(value){
 }
 function togglePlay(){
   if($('play').disabled||tab==='robot')return;
-  if(playing){stop();timeline();return}
+  if(playing){stop();render();return}
   const search=searchMode(),start=performance.now();
   if(+$('seek').value>=+$('seek').max-.0002)seek(0);
   const base=search?traceCursor:aimTime();
@@ -221,7 +197,7 @@ $('back').onclick=()=>step(-1);
 $('forward').onclick=()=>step(1);
 $('seek').oninput=()=>{stop();seek(Number($('seek').value))};
 $('track').onchange=()=>{stop();traceCursor=searchMode()?0:plan?.trace.length||0;clock=0;render()};
-for(const id of ['art','grid','points','margin','cells','steps','seed','feedback','color'])$(id).onchange=render;
+for(const id of ['art','grid','points','margin','cells','steps','seed','feedback','color','markers','sigma','trail'])$(id).onchange=render;
 $('sidebar').onclick=()=>{
   document.body.classList.toggle(matchMedia('(max-width:840px)').matches?'drawer':'collapsed');
   drawSoon();
@@ -425,6 +401,12 @@ document.addEventListener('keydown',e=>{
   if(e.target.matches('input,select,textarea'))return;
   if(e.key==='Escape'&&document.body.classList.contains('max')){expand();return}
   if(e.key===' '&&!e.target.matches('button')){e.preventDefault();togglePlay();return}
+  if(tab==='replay'&&['ArrowLeft','ArrowRight'].includes(e.key)){
+    e.preventDefault();
+    const forward=e.key==='ArrowRight';
+    if(e.shiftKey)eventStep(forward);else step(forward?1:-1);
+    return;
+  }
   if(!isPlan())return;
   const key=e.key.toLowerCase();
   if(e.metaKey||e.ctrlKey){const op={z:e.shiftKey?'redo':'undo',y:'redo',s:'save',o:'open'}[key];if(op){e.preventDefault();$(op).click()}return}
@@ -458,7 +440,9 @@ async function readLog(file,token){
   check(file.size>=12&&file.size<=256*1024*1024,'Choose a WPILOG up to 256 MiB.');
   const bytes=new Uint8Array(await file.arrayBuffer()), decode=new TextDecoder();
   check(decode.decode(bytes.subarray(0,6))==='WPILOG'&&bytes[7]===1,'Expected WPILOG version 1.');
-  let at=8, active=new Set(), batch=[], frames=[];
+  let at=8, active=new Map(), batch=[], frames=[], bytesInBatch=0;
+  const records=new Map(),local=[];
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   const timings=new TimingLog(bytes);
   function uint(n){
     check(at+n<=bytes.length,'Truncated WPILOG header.');
@@ -466,17 +450,17 @@ async function readLog(file,token){
     for(let i=0;i<n;i++)num+=bytes[at++]*2**(8*i);
     return num;
   }
-  const extra=uint(4);at+=extra;
+  const extra=uint(4);at+=extra;check(at<=bytes.length,'Truncated WPILOG header.');
   async function flush(){
     if(!batch.length)return;
     const r=await api('decode',{packets:batch});
     check(token===modeToken,'Recording changed.');
-    frames.push(...r.frames);batch=[];
+    frames.push(...r.frames);batch=[];bytesInBatch=0;
     $('record').textContent=`Reading · ${frames.length} samples`;
   }
   while(at<bytes.length){
     const flag=uint(1), entry=uint(1+(flag&3)), size=uint(1+((flag>>2)&3));
-    at+=1+((flag>>4)&7);
+    const stamp=uint(1+((flag>>4)&7));
     const end=at+size;
     check(end<=bytes.length,'Truncated WPILOG record.');
     if(entry===0&&size>=5){
@@ -486,8 +470,14 @@ async function readLog(file,token){
         const len=uint(4);
         check(at+len<=end,'Invalid WPILOG name.');
         const name=len<80?decode.decode(bytes.subarray(at,at+len)):'';
-        if(name==='/Kitbot/StudioV1')active.add(id);
-        if(timings.wants(name)){
+        const version=name==='/Kitbot/StudioV2'?2:name==='/Kitbot/StudioV1'?1:
+          name==='/SmartDashboard/Home/PracticeField/Robot'?3:0;
+        if(version){
+          at+=len;
+          const typeLength=uint(4);
+          check(typeLength<=8&&at+typeLength<=end&&decode.decode(bytes.subarray(at,at+typeLength))===(version===3?'double[]':'raw'),'Invalid Studio channel type.');
+          active.set(id,version);
+        }else if(timings.wants(name)){
           at+=len;
           const typeLength=uint(4);
           check(typeLength<=8&&at+typeLength<=end&&decode.decode(bytes.subarray(at,at+typeLength))===timings.type(name),'Invalid timing channel type.');
@@ -495,24 +485,51 @@ async function readLog(file,token){
         }
       }else if(control===1){active.delete(id);timings.remove(id)}
     }else if(active.has(entry)){
-      check(size<=2048&&frames.length+batch.length<24000,'Studio log exceeds the 24,000-sample limit.');
-      batch.push(btoa(String.fromCharCode(...bytes.subarray(at,end))));
-      if(batch.length===16)await flush();
+      const version=active.get(entry);
+      check(Number.isSafeInteger(stamp)&&stamp>0,'Invalid Studio timestamp.');
+      if(version===3){
+        check(size===24 && local.length<120000,'Invalid Field2d sample.');
+        const [x,y,a]=[0,8,16].map(i=>view.getFloat64(at+i,true));
+        if([x,y,a].every(Number.isFinite)&&Math.max(Math.abs(x),Math.abs(y))<=10000&&Math.abs(a)<=36000000)
+          local.push({stamp,x,y,a:a/degree});
+      }else{
+        check(size>=34&&size<=(version===1?2048:32768)&&view.getUint32(at)===0x41313030+version
+          &&view.getBigUint64(at+4)===BigInt(stamp),'Studio packet does not match its log record.');
+        const old=records.get(stamp);
+        check(!old||version!==old.version,'Duplicate Studio timestamp.');
+        if(!old||old.version<version)records.set(stamp,{version,at,end,size});
+        check(records.size<=24000,'Studio log exceeds the 24,000-sample limit.');
+      }
     }else timings.accept(entry,at,size);
     at=end;
   }
+  // A new robot logs both channels for compatibility. Decode only one frame per tick.
+  for(const item of records.values()){
+    if(bytesInBatch+item.size>44000||batch.length>=16)await flush();
+    batch.push(btoa(String.fromCharCode(...bytes.subarray(item.at,item.end))));
+    bytesInBatch+=item.size;
+  }
   await flush();
-  check(frames.length,'This log has no /Kitbot/StudioV1 data.');
+  check(frames.length,'This log has no /Kitbot/StudioV1 or StudioV2 data.');
   frames.sort((a,b)=>a.stamp-b.stamp);
+  local.sort((a,b)=>a.stamp-b.stamp);
+  let k=-1;
   for(const frame of frames){
     frame.imported=true;frame.time=(frame.stamp-frames[0].stamp)/1e6;
+    while(k+1<local.length&&local[k+1].stamp<=frame.stamp)k++;
+    if(frame.version===1&&frame.mode==='MANUAL'&&frame.healthy&&k>=0&&frame.stamp-local[k].stamp<250000){
+      frame.odom=local[k];
+      frame.odomAgeMs=(frame.stamp-local[k].stamp)/1000;
+    }
   }
   return {frames,metrics:timings.finish()};
 }
 $('import').onclick=()=>$('recording').click();
 $('recording').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;e.target.value='';
-  const token=++modeToken;stop();replay=[];replayTiming=null;cursor=0;error='';render();
+  const token=++modeToken;stop();resetMonitor();resetZoom();replay=[];replayTiming=null;cursor=0;error='';
+  history.replaceState(null,'','#replay');
+  replayName=file.name;$('example').value='file';render();
   try{
     const loaded=await readLog(file,token);
     if(token===modeToken){replay=loaded.frames;replayTiming=loaded.metrics;replayName=file.name}
@@ -530,7 +547,7 @@ async function robotPoll(){
     const lag=performance.now()-t0;
     robot=r.connected&&r.ageMs+lag<250?r:null;
     received=t0;
-    if(robot&&robot.ttlMs<=lag&&robot.path.length){robot.path=[];robot.id=-1;robot.expired=true}
+    expireMonitor(lag);
     render();
   }catch(e){
     if(token===modeToken){robot=null;error=e.message;render()}
@@ -539,8 +556,7 @@ async function robotPoll(){
 setInterval(()=>{
   if(tab!=='robot')return;
   const now=performance.now(),elapsed=now-received;
-  if(robot&&elapsed+robot.ageMs>=250){robot=null;render()}
-  else if(robot?.path.length&&elapsed>=robot.ttlMs){robot.path=[];robot.id=-1;robot.expired=true;render()}
+  if(expireMonitor(elapsed))render();
   if(now-lastPoll>=(robot?42:250)){lastPoll=now;robotPoll()}
 },20);
 document.addEventListener('visibilitychange',()=>{
@@ -548,13 +564,21 @@ document.addEventListener('visibilitychange',()=>{
     stop();if(tab==='robot'){robot=null;modeToken++}render();
   }else if(tab==='robot')robotPoll();
 });
-async function switchTab(name){
+let planGrid=false,monitorGrid=true;
+async function switchTab(name,example='route',recent=null){
+  if(isPlan())planGrid=$('grid').checked;else monitorGrid=$('grid').checked;
+  $('grid').checked=name==='plan'?planGrid:monitorGrid;
+  const key=name==='replay'&&example==='choice'?'choice':name;
+  history.replaceState(null,'',key==='plan'?location.pathname+location.search:'#'+key);
+  resetMonitor();
   stop();serial++;queued=false;drag=null;pendingCurve=null;error='';robot=null;lastMessage='';
   tab=name;replayTiming=null;document.body.dataset.tab=name;
   const token=++modeToken;
   updateButtons('[data-tab]:is(button)','tab',name);
   resetZoom();document.body.classList.remove('drawer');
   $('import').hidden=tab!=='replay';
+  $('example').value=example;
+  canvas.setAttribute('aria-label',isPlan()?'Path editor. Drag the robot or obstacles.':'Read-only robot view');
 
   $('xy').textContent='X —  Y —';
   canvas.style.cursor='default';
@@ -562,14 +586,15 @@ async function switchTab(name){
     setTool('move');editor();replan();
   }else if(tab==='robot')robotPoll();
   else{
-    cursor=0;replay=[];replayName='Kitbot desktop test';render();
+    cursor=0;replay=[];replayName=recent?'1086  /  Recorded':example==='choice'?'Target choice':'Practice route';render();
     try{
-      const frames=await desktopReplay();
-      if(token===modeToken){replay=frames;cursor=Math.min(20,frames.length-1)}
+      const frames=recent||(example==='choice'?await decisionReplay(token):await desktopReplay());
+      if(token===modeToken){replay=frames;cursor=recent?frames.length-1:Math.min(20,frames.length-1)}
     }catch(e){if(token===modeToken)error=e.message}
   }
   render();
 }
+$('example').onchange=()=>switchTab('replay',$('example').value);
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 function modal(title,content){
   stop();timeline();$('dialogTitle').textContent=title;
@@ -583,10 +608,10 @@ $('help').onclick=()=>modal('Using A* Studio',`
   <p><b>V</b> moves items, <b>O</b> places obstacles, <b>F</b> places fuel and <b>E</b> erases. Arrow keys move the selected item by 5 cm. Hold Shift for 25 cm. Space plays or pauses.</p>
   <p>The field image is a calibrated reference. Only obstacles and fuel you place are active. The example uses two approximate hub envelopes and two practice obstacles. Bumps and other field rules are not modeled.</p>
   <p><b>Trajectory</b> plays the timed Bézier profile. Click or drag the graph to inspect a time. The speed color uses brighter tones at higher speeds. Use the layers menu to inspect the original seed, control handles and clearance.</p>
-  <p>Click <b>ms solve</b> for 100 local planning trials. Open a recent kitbot WPILOG under Replay and select <b>Log timing</b> to compare planning, loop time and camera age.</p>
+  <p>Click <b>ms solve</b> for 100 local planning trials. Choose Target choice under Replay for a synthetic crossing, or open a kitbot WPILOG and select <b>Log timing</b> to compare planning, loop time and camera age.</p>
   <p><b>A* search</b> reveals actual expanded cells over 3.2 display seconds. A clear line skips the grid. The inspector shows elapsed solver time.</p>
   <p><b>Replay</b> plays a recorded desktop trial or opens a kitbot WPILOG from your disk. Re-select Replay for the example.</p>
-  <p><b>Robot</b> passively shows telemetry. From the planner folder on the laptop, run <code>./tools/robot_bridge.py --server 10.10.86.2</code> when connected. The feed expires after 250 ms, and routes expire sooner.</p>
+  <p><b>Robot</b> passively shows telemetry. Use <b>Watch Kitbot.command</b> or, from the planner folder on the laptop, run <code>./tools/robot_bridge.py --server 10.10.86.2</code> when connected. The feed expires after 250 ms, and routes expire sooner. <b>Review last 10 s</b> opens a paused copy in Replay. Choose Robot to return to live data.</p>
   <p><b>Field Lab</b> offers additional map and scenario tools. Open the field menu here to load PNG, JPEG or WebP with measured corners or Choreo metadata. Import PathPlanner settings with the folder next to your robot profile.</p>`);
 $('why').onclick=()=>{
   const rows=plan?.comparison||[];

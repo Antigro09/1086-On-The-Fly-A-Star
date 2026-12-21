@@ -24,8 +24,12 @@ public final class DashboardHttpSuite {
             check(send(client, request(base+"/api/sandbox/plan", "{}").header("Origin", "https://foreign.example")).statusCode() == 403, "foreign Origin");
             check(send(client, request(base+"/api/sandbox/plan", "{}").header("Sec-Fetch-Site", "same-site")).statusCode() == 403, "same-site mutation");
             check(send(client,request(base+"/studio",null)).statusCode()==200,"Studio HTML");
+            check(send(client,request(base+"/studio-monitor.js",null)).statusCode()==200,"read-only monitor");
+            check(send(client,request(base+"/decision-demo.txt",null)).statusCode()==200,"desktop decision example");
             check(send(client,request(base+"/api/studio/info",null)).statusCode()==200,"Studio info");
             check(send(client,request(base+"/api/studio/ingest","{}").header("Origin",base)).statusCode()==403,"no robot ingest from browser");
+            check(send(client,request(base+"/api/studio/ingest","{}").header("Sec-Fetch-Mode","cors")).statusCode()==403,"no fetch robot ingest");
+            check(send(client,request(base+"/api/studio/decode","{\"packets\":[\"QQ==\"]}")).statusCode()==400,"no truncated packet");
             check(send(client,request(base+"/api/studio/solve","{}")).statusCode()==400,"empty scene rejected");
             check(send(client,request(base+"/api/studio/robot",null)).body().contains("false"),"no synthetic robot default");
             String frame = MAPPER.writeValueAsString(wire(SyntheticMockProducer.sample("http", 1, 0, 1_000_000, 1, .5)));

@@ -72,11 +72,12 @@ public final class DashboardServer implements AutoCloseable {
                 case "/2026-field.png" -> { requireMethod(method,"GET"); resource(exchange,"2026-field.png","image/png"); }
                 case "/2026-field.json" -> { requireMethod(method,"GET"); resource(exchange,"2026-field.json","application/json"); }
                 case "/field-license.txt" -> { requireMethod(method,"GET"); resource(exchange,"field-license.txt","text/plain; charset=utf-8"); }
-                case "/studio-chart.js", "/studio-files.js", "/studio-field.js", "/studio-timing.js" -> {
+                case "/studio-monitor.js", "/studio-chart.js", "/studio-files.js", "/studio-field.js", "/studio-timing.js" -> {
                     requireMethod(method,"GET"); resource(exchange,path.substring(1),"text/javascript; charset=utf-8");
                 }
                 case "/studio.js" -> { requireMethod(method,"GET"); resource(exchange,"studio.js","text/javascript; charset=utf-8"); }
                 case "/practice.csv" -> { requireMethod(method,"GET"); resource(exchange,"practice.csv","text/csv; charset=utf-8"); }
+                case "/decision-demo.txt" -> { requireMethod(method,"GET"); resource(exchange,"decision-demo.txt","text/plain; charset=utf-8"); }
                 case "/api/studio/info" -> { requireMethod(method,"GET"); json(exchange,200,studio.info()); }
                 case "/api/studio/solve" -> { requireMethod(method,"POST"); json(exchange,200,studio.solve(body(exchange,SMALL_BODY))); }
                 case "/api/studio/decode" -> {
@@ -84,13 +85,13 @@ public final class DashboardServer implements AutoCloseable {
                     var output = object();
                     var frames = output.putArray("frames");
                     for (JsonNode frame : list(body(exchange,SMALL_BODY),"packets",16)) {
-                        if (!frame.isTextual() || frame.textValue().length()>2750) throw bad("Invalid recording");
+                        if (!frame.isTextual() || frame.textValue().length()>StudioFeed.MAX_ENCODED) throw bad("Invalid recording");
                         frames.add(StudioFeed.decode(frame.textValue()));
                     }
                     json(exchange,200,output);
                 }
                 case "/api/studio/robot" -> { requireMethod(method,"GET"); json(exchange,200,robot.get()); }
-                case "/api/studio/ingest" -> { requireMethod(method,"POST"); json(exchange,200,robot.ingest(body(exchange,4096))); }
+                case "/api/studio/ingest" -> { requireMethod(method,"POST"); json(exchange,200,robot.ingest(body(exchange,SMALL_BODY))); }
                 case "/api/state" -> {
                     requireMethod(method, "GET"); Map<String,String> query = query(exchange);
                     String mode = query.getOrDefault("mode", "sandbox");

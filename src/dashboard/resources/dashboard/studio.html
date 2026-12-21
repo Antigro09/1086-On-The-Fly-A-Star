@@ -8,6 +8,7 @@
 <script src="/studio.js" defer></script>
 <script src="/studio-chart.js" defer></script>
 <script src="/studio-field.js" defer></script>
+<script src="/studio-monitor.js" defer></script>
 <script src="/studio-files.js" defer></script>
 <script src="/studio-timing.js" defer></script>
 </head>
@@ -89,11 +90,24 @@
       <div id="profileRow"><i data-icon="base"></i><select id="profile" aria-label="Robot profile"><option value="rebuilt">REBUILT · X2ST</option><option value="practice">Kitbot · low speed</option><option value="custom" disabled>Custom swerve</option></select><button id="importProfile" class="icon" title="Import PathPlanner settings.json" aria-label="Import PathPlanner robot settings"><i data-icon="load"></i></button><input type="file" id="configJSON" hidden accept=".json"></div>
     </section>
     <section id="readout" class="monitor">
-      <div class="sectionTitle"><h2 id="source">Kitbot desktop test</h2></div>
+      <div class="sectionTitle"><h2 id="source">Decision monitor</h2><span id="record"></span></div>
       <div class="inset">
-        <button id="import"><i data-icon="load"></i>Open WPILOG</button><input id="recording" type="file" hidden accept=".wpilog">
-        <p id="record"></p><h3 id="telemetry"></h3><p id="description"></p><dl id="facts"></dl><p id="context"></p>
+        <div id="decisionHeading"><i data-icon="target"></i><h3 id="telemetry"></h3></div>
+        <p id="description"></p>
+        <dl id="facts"></dl>
       </div>
+      <section id="rankPanel" hidden>
+        <div class="sectionTitle"><h2>Target ranking</h2><span id="rankMeta"></span></div>
+        <div id="rankColumns" class="rankGrid"><span>Anchor</span><span>FUEL</span><span>ETA</span><span>Score</span></div>
+        <div id="ranking" role="group" aria-label="Inspect proposed targets"></div>
+        <div id="selectionNote" aria-live="off"></div>
+      </section>
+      <details id="monitorDetails" open>
+        <summary><i data-icon="base"></i>Robot state</summary>
+        <dl id="robotState"></dl>
+      </details>
+      <div class="inset"><p id="context"></p></div>
+      <input id="recording" type="file" hidden accept=".wpilog">
     </section>
   </aside>
   <div id="workspace">
@@ -109,7 +123,20 @@
         <button data-tool="ball" aria-pressed="false" title="Add FUEL (F)" aria-label="Fuel"><i data-icon="ball"></i><span>Fuel</span></button>
         <button data-tool="erase" aria-pressed="false" title="Erase (E)" aria-label="Erase"><i data-icon="erase"></i></button>
       </div>
+      <span id="connection" class="monitor"></span>
       <strong id="sceneTitle" class="monitor"></strong>
+      <button class="monitor" id="reviewRecent" title="Pause a copy in Replay. Robot always shows fresh data." disabled>
+        <i data-icon="film"></i>Review last 10 s
+      </button>
+      <div id="samples" class="monitor">
+        <select id="example" aria-label="Replay example">
+          <option value="route">Practice route</option>
+          <option value="choice">Target choice</option>
+          <option value="recent" hidden disabled>Recent capture</option>
+          <option value="file" hidden disabled>Imported log</option>
+        </select>
+        <button id="import"><i data-icon="load"></i><span>Open WPILOG</span></button>
+      </div>
       <div class="right">
         <select id="color" class="edit" aria-label="Path color" title="Color path by">
           <option value="speed">Velocity</option><option value="accel">Acceleration</option><option value="omega">Angular velocity</option><option value="progress">Progress</option><option value="plain">Solid color</option>
@@ -118,9 +145,12 @@
         <button class="icon" id="expand" title="Maximize field" aria-label="Maximize field" aria-pressed="false"><i data-icon="expand"></i></button>
       </div>
       <div id="layers" popover><h3>Field layers</h3>
-        <label class="check"><input type="checkbox" id="art" checked>Field image</label>
+        <label class="check edit"><input type="checkbox" id="art" checked>Field image</label>
         <label class="check"><input type="checkbox" id="grid">Metre grid</label>
         <label class="check"><input type="checkbox" id="margin">Robot clearance</label>
+        <label class="check monitor"><input type="checkbox" id="trail" checked>Odometry trail</label>
+        <label class="check monitor"><input type="checkbox" id="markers" checked>Target labels</label>
+        <label class="check monitor"><input type="checkbox" id="sigma" checked>Position uncertainty</label>
         <label class="check edit"><input type="checkbox" id="points">Bézier controls</label>
         <label class="check edit"><input type="checkbox" id="seed">A* seed path</label>
         <label class="check edit"><input type="checkbox" id="cells">Search cells</label>
@@ -129,6 +159,7 @@
     </div>
     <div id="stage">
       <canvas id="field" tabindex="0" aria-label="Path editor. Drag the robot and obstacles or select an item in Position and use the arrow keys."></canvas>
+      <div id="monitorKey" class="monitor" hidden></div>
       <div id="notice" role="status" hidden></div>
       <div id="zoom"><button id="out" title="Zoom out" aria-label="Zoom out"><i data-icon="minus"></i></button>
         <button id="fit" title="Fit to window" aria-label="Fit to window">100%</button>
@@ -139,6 +170,14 @@
       <span id="meters"></span><button id="millis" hidden></button><span id="nodes"></span>
       <div class="right"><span id="xy"></span><span id="dims"></span></div>
     </div>
+    <section id="historyStrip" class="monitor" aria-label="Decision history">
+      <div id="stripTitle"><strong>Decisions</strong><span id="period"></span>
+        <div id="runKey"><span>Route</span><span>Align</span><span>Hold</span><span>Blocked</span></div>
+        <button id="previousEvent" class="icon" title="Previous decision" aria-label="Previous decision"><i data-icon="back"></i></button>
+        <button id="nextEvent" class="icon" title="Next decision" aria-label="Next decision"><i data-icon="forward"></i></button>
+      </div>
+      <canvas id="strip" aria-label="Decisions in time order"></canvas>
+    </section>
     <section id="analysis" class="edit">
       <div id="chartBar">
         <button id="graphToggle" class="icon" title="Show or hide plot" aria-label="Show or hide plot" aria-pressed="true"><i data-icon="chart"></i></button>
