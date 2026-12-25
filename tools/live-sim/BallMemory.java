@@ -51,14 +51,14 @@ final class BallMemory {
         kick=Roller.ZERO;
         if(fit instanceof RollingFit){
             contact(now,observer,drive);
-            for(int i=0;i<2;i++){
+            for(int i=0;i<robots.size();i++){
                 var q=robots.at(i,now);
                 if(fit.at(now).subtract(q).norm()<1.55&&((Roaming.Estimate)robots).age(i,now)<.30)
                     contact(now,q,robots.at(i,now+.10).subtract(q).scale(10));
             }
         }
         double gap=observer.subtract(at(now)).norm();
-        for(int i=0;i<2;i++)for(int k=0;k<4;k++){
+        for(int i=0;i<robots.size();i++)for(int k=0;k<4;k++){
             double t=now+k*.1;
             gap=Math.min(gap,robots.at(i,t).subtract(at(t)).norm());
         }

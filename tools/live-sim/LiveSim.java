@@ -15,14 +15,14 @@ import pathplanning.backend.AStarPlannerBackend;
 import pathplanning.motion.*;
 
 /** Desktop-only kinematics. No HAL, motor objects, Driver Station, NT client or deploy path. */
-public final class LiveSim {
+public class LiveSim {
     static final double W=16.541,H=8.0692,DT=.02;
     static final SwerveModel model=SwerveModel.rebuilt();
     static final FieldIdentity field=new FieldIdentity("practice","measured-home","local-nwu-v1");
     static final Bounds bounds=new Bounds(0,0,W,H);
     static final Footprint body=new Footprint(.811,.811);
     static final long budget=140_000_000;
-    final SwerveFollower follower=new SwerveFollower(model);
+    final SwerveFollower follower;
     final ArrayList<Vec2> blocks=new ArrayList<>();
     final Pickup intake=new Pickup();
     Escape escape;
@@ -72,7 +72,11 @@ public final class LiveSim {
     boolean learned,geometric;
     Rollout.Decision decision;
     LiveSim(){this(true);}
-    LiveSim(boolean initialize){if(initialize)reset();}
+    LiveSim(boolean initialize){this(initialize,model);}
+    LiveSim(boolean initialize,SwerveModel feedback){
+        follower=new SwerveFollower(feedback);
+        if(initialize)reset();
+    }
     void reset(){start(seed,false,false);}
     void start(long nextSeed,boolean auto,boolean opponents){
         stress=null;net=null;escape=null;seed=nextSeed;
@@ -93,8 +97,9 @@ public final class LiveSim {
             list.add(new Obstacle("block"+i,blocks.get(i),i<2?.63:.38,0,Long.MAX_VALUE,false));
         return list;
     }
+    double standoff(){return Pickup.STANDOFF;}
     Arena arena(List<Obstacle> map){
-        return new Arena(bounds,body,Pickup.STANDOFF,.07,.10,1,map,Math.max(1,observed().balls.size()));
+        return new Arena(bounds,body,standoff(),.07,.10,1,map,Math.max(1,observed().balls.size()));
     }
     static double[] poses(Collection<Vec2> points){
         double[] data=new double[points.size()*3];int i=0;
@@ -135,7 +140,7 @@ public final class LiveSim {
             for(int k:new int[]{2,-2,4,-4,6,-6,8}){
                 if(System.nanoTime()-start>=budget)return;
                 double angle=base+k*Math.PI/8;
-                var candidate=target.center().subtract(FuelPlanner.unit(angle).scale(Pickup.STANDOFF));
+                var candidate=target.center().subtract(FuelPlanner.unit(angle).scale(standoff()));
                 if(!FuelPlanner.clear(arena(map),candidate,candidate,map,1)||
                         !FuelPlanner.visible(candidate,target,map))continue;
                 var trial=direct(new Pose2(candidate,angle),map,start);
@@ -241,9 +246,42 @@ public final class LiveSim {
     void tick(){
         if(dirty)solve();
         if(paused||done)return;
-        if(stress!=null)stress.monitor(this);
-        boolean wasBraking=braking;
         double a=vx,b=vy,w=omega;
+        boolean arrived=advanceController();
+        boolean wasBraking=brakedThisTick;
+        var before=pose();
+        var end=point(x+(a+vx)*DT/2,y+(b+vy)*DT/2);
+        var map=map();
+        double gap=actual().clearance(before.position(),end,elapsed);
+        if(gap<.025||!FuelPlanner.clear(arena(map),before.position(),end,map,1)){
+            vx=vy=omega=0;route=null;action=null;path=new double[0];braking=false;
+            decision=null;status=stress==null?"Blocked · edit or reset":gap<.025?"Traffic guard":"Static guard";
+            chosen=-1;guardStops++;done=true;dirty=false;return;
+        }
+        minGap=Math.min(minGap,gap);
+        x=end.x();y=end.y();yaw+=(w+omega)*DT/2;elapsed+=DT;
+        if(stress!=null){
+            if(wasBraking&&!braking)stress.resume(this);
+            stress.roller.step(intake,before,pose(),map,elapsed,stress.sensor);
+            stress.sensor.update((int)Math.round(elapsed/DT),intake,actual(),pose().position());
+            if(!arrived&&route==null&&intake.balls.isEmpty()){edit();done=true;dirty=false;status="Collected all";return;}
+        }else if(fuel && route!=null && t>0)intake.sweep(before,pose(),map,elapsed);
+        if(arrived){
+            if(!fuel){status="At goal";done=true;return;}
+            action.log(log,seed,intake);finished++;
+            chosen=-1;edit();
+            if(intake.balls.isEmpty()){
+                status="Collected all";done=true;dirty=false;
+            }
+        }
+    }
+
+    // Shared by the demo and the observed-state worker. No physics, sensor
+    // generation, intake confirmations or ground-truth referee in this step.
+    boolean brakedThisTick;
+    boolean advanceController(){
+        if(stress!=null)stress.monitor(this);
+        brakedThisTick=braking;
         boolean arrived=false;
         if(free()&&stress.avoid.steering!=null){
             vx=stress.avoid.steering.x();vy=stress.avoid.steering.y();
@@ -277,31 +315,7 @@ public final class LiveSim {
                 if(((int)Math.round(elapsed/DT))%25==24)dirty=true;
             }
         }
-        var before=pose();
-        var end=point(x+(a+vx)*DT/2,y+(b+vy)*DT/2);
-        var map=map();
-        double gap=actual().clearance(before.position(),end,elapsed);
-        if(gap<.025||!FuelPlanner.clear(arena(map),before.position(),end,map,1)){
-            vx=vy=omega=0;route=null;action=null;path=new double[0];braking=false;
-            decision=null;status=stress==null?"Blocked · edit or reset":gap<.025?"Traffic guard":"Static guard";
-            chosen=-1;guardStops++;done=true;dirty=false;return;
-        }
-        minGap=Math.min(minGap,gap);
-        x=end.x();y=end.y();yaw+=(w+omega)*DT/2;elapsed+=DT;
-        if(stress!=null){
-            if(wasBraking&&!braking)stress.resume(this);
-            stress.roller.step(intake,before,pose(),map,elapsed,stress.sensor);
-            stress.sensor.update((int)Math.round(elapsed/DT),intake,actual(),pose().position());
-            if(!arrived&&route==null&&intake.balls.isEmpty()){edit();done=true;dirty=false;status="Collected all";return;}
-        }else if(fuel && route!=null && t>0)intake.sweep(before,pose(),map,elapsed);
-        if(arrived){
-            if(!fuel){status="At goal";done=true;return;}
-            action.log(log,seed,intake);finished++;
-            chosen=-1;edit();
-            if(intake.balls.isEmpty()){
-                status="Collected all";done=true;dirty=false;
-            }
-        }
+        return arrived;
     }
     static final class Feed implements AutoCloseable{
         final NetworkTableInstance nt=NetworkTableInstance.create();

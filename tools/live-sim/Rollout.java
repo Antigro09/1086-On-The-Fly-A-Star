@@ -39,9 +39,9 @@ final class Rollout {
             if(previous!=null && previous.chance(id)>=.5)continue;
             double ahead=(previous==null?0:previous.seconds())+Math.sqrt(e.getValue().subtract(from.position()).norm());
             Vec2 ball=live.predict(id,ahead),delta=ball.subtract(from.position());
-            if(delta.norm()<Pickup.STANDOFF-.06)continue;
+            if(delta.norm()<live.standoff()-.06)continue;
             double yaw=FuelPlanner.heading(delta);
-            var dest=new Pose2(ball.subtract(FuelPlanner.unit(yaw).scale(Pickup.STANDOFF)),yaw);
+            var dest=new Pose2(ball.subtract(FuelPlanner.unit(yaw).scale(live.standoff())),yaw);
             if(!FuelPlanner.clear(live.arena(map),dest.position(),dest.position(),map,1) ||
                     !FuelPlanner.visible(dest.position(),new FuelPlanner.Target(id,ball,1,.025),map))continue;
             double sweep=0;

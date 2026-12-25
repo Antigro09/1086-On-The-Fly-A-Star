@@ -23,6 +23,9 @@ final class Observations {
     final ArrayDeque<Frame> queue=new ArrayDeque<>();
     final long seed;
     int missed,attempts,lostFrames,dropUntil=Integer.MIN_VALUE,lastFrameMisses;
+    Observations(Roaming.Estimate measured){
+        seed=0; temporal=v4=true; robots=measured;
+    }
     Observations(long seed){this(seed,false,false);}
     Observations(long seed,boolean free,boolean temporal){
         this(seed,free,temporal,false,false);

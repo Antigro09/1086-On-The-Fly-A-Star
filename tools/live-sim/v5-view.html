@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1086 · V5 autonomous replay</title>
+<style>
+:root{color-scheme:dark;--ink:#f0f4f5;--muted:#a2b2be;--line:#34424d;--accent:#74efd5;
+  --gold:#ffdb62;--red:#ff8975;--lilac:#c0b0ff;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#10151a;color:var(--ink);font:14px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1480px,95%);margin:auto;padding:24px 0}
+header,.eyebrow,.row,.legend,.controls,.event,.mini,.toggles,summary{display:flex;align-items:center;gap:12px}
+header{justify-content:space-between;padding:0 0 20px}
+.eyebrow{font:600 12px var(--mono);color:var(--accent);letter-spacing:.09em;text-transform:uppercase;gap:8px}
+h1{font-size:clamp(20px,2.3vw,32px);font-weight:560;letter-spacing:-.035em;margin:6px 0 0}
+h2{font-size:15px;font-weight:570;letter-spacing:-.01em;margin:0}
+.summary{text-align:right;color:var(--muted);font-size:13px}
+.summary b{color:var(--ink);font-size:20px;font-weight:550;display:block}
+.grid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr) minmax(275px,24%);align-items:stretch}
+section,aside{border:1px solid var(--line);background:#182026;border-radius:8px;min-width:0}
+.row{justify-content:space-between}
+.stage{display:flex;flex-direction:column}
+.stage>.row{padding:13px 17px;flex-wrap:wrap}
+label{cursor:pointer}
+.toggles{font-size:12px;color:#c3cdd4;flex-wrap:wrap}
+input{margin:0;vertical-align:middle;accent-color:var(--accent)}
+#field{display:block;width:100%;aspect-ratio:17.55/9.06;background:#10181f}
+.legend{padding:10px 16px;gap:9px 19px;flex-wrap:wrap;font-size:12px;color:#c4d0d7}
+.legend span{display:flex;align-items:center;gap:7px}
+.legend i{display:inline-block;width:9px;height:9px;background:var(--gold);border-radius:50%}
+.legend .square{border-radius:1px;background:var(--accent)}
+.legend .opp{background:var(--red);transform:rotate(30deg);border-radius:1px}
+.legend .line{border-radius:0;background:none;height:0;width:18px;border-top:2px dashed var(--accent)}
+.legend .trace{border-top:2px solid #6ea6db}
+.legend .forecast{border-top:2px dotted var(--red)}
+.timeline{border-top:1px solid var(--line);margin-top:auto;padding:16px}
+.seek{position:relative;height:28px}
+#markers{position:absolute;inset:0 8px;height:9px;overflow:hidden}
+#markers i{position:absolute;top:0;height:8px;width:2px;transform:translateX(-1px);background:#8c9ba8}
+#markers .pickup{background:var(--gold)}
+#markers .traffic{background:var(--red)}
+#seek{width:100%;height:22px;position:absolute;bottom:-2px;cursor:pointer}
+button,select{font:inherit;color:inherit;cursor:pointer;background:#212e37;border:1px solid #41515e;border-radius:5px;padding:7px 11px;min-height:34px}
+button:hover,select:hover{border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.controls{margin-top:9px;gap:8px;flex-wrap:wrap}
+#play{background:var(--accent);color:#10241f;font-weight:650;min-width:85px;border-color:transparent}
+#time{margin-left:auto;font:14px var(--mono)}
+#time span{color:var(--muted)}
+aside{display:flex;flex-direction:column;overflow:hidden}
+.panel{padding:16px}
+#status{font-weight:600;color:var(--accent);overflow-wrap:anywhere}
+#status.warn{color:var(--red)}
+#total{font-size:32px;font-weight:570;letter-spacing:-.05em;color:var(--gold)}
+#total small{font-size:13px;letter-spacing:0;font-weight:430;color:var(--muted)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:15px 12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.stats div{min-width:0;color:var(--muted);font-size:12px}
+.stats b{display:block;font:500 17px var(--mono);color:var(--ink);overflow-wrap:anywhere;margin-top:4px}
+#target{color:var(--gold)}
+#next{color:var(--lilac)}
+#exits{display:flex;align-items:center;gap:3px;height:21px}
+#exits i{height:11px;width:8px;background:var(--accent);border-radius:1px}
+#exits i.off{background:#46535c}
+#exits span{font-size:12px;margin-left:3px}
+.events{border-top:1px solid var(--line);flex:1;min-height:144px;position:relative}
+.events h2{padding:12px 16px}
+#events{overflow:auto;position:absolute;inset:43px 0 0;scrollbar-width:thin}
+.event{font-size:13px;text-align:left;border:none;background:none;width:100%;border-radius:0;padding:8px 15px;gap:9px;line-height:1.23}
+.event time{color:var(--muted);font:12px var(--mono);min-width:49px;text-align:right}
+.event i{display:block;width:6px;height:6px;border-radius:50%;background:var(--accent);flex-shrink:0}
+.event.pickup i{background:var(--gold)}
+.event.traffic i{background:var(--red)}
+.event:hover{background:#22313a}
+.event.active{background:#243a42;box-shadow:inset 3px 0 var(--accent)}
+.event:focus-visible{outline-offset:-3px}
+details{font-size:13px;color:var(--muted);margin-top:15px}
+summary{cursor:pointer;justify-content:space-between;flex-wrap:wrap}
+summary span:first-child{color:#ccd9df}
+summary span:first-child:before{content:"+ ";color:var(--accent)}
+details[open] summary span:first-child:before{content:"− "}
+details p{line-height:1.6;max-width:850px;margin:10px 0}
+@media(max-width:940px){
+ .grid{grid-template-columns:1fr;gap:12px}
+ aside{display:grid;grid-template-columns:1fr 1fr}
+ .events{border:0;border-left:1px solid var(--line)}
+ .stats{gap:10px}
+}
+@media(max-width:600px){
+ main{padding:14px 0;width:96%}header{padding:0 4px 14px;align-items:flex-end}
+ .summary{font-size:11px;text-align:right}.summary b{font-size:13px;text-wrap:balance}
+ .eyebrow{font-size:10px;letter-spacing:0}.keyboard{display:none}
+ .stage>.row,.legend,.timeline,.panel{padding:10px}
+ .legend{gap:6px 11px;font-size:11px}
+ .controls{gap:6px;font-size:12px}button,select{padding:6px 8px}
+ #play{min-width:59px}#time{font-size:11px}.controls{gap:5px}
+ .stats{grid-template-columns:repeat(3,1fr)}
+ .stats b{font-size:14px}
+ #exits{gap:2px}#exits i{width:6px}
+ aside{display:block}.events{height:185px;border:0;border-top:1px solid var(--line)}
+ }
+</style>
+<main>
+<header>
+ <div><div class="eyebrow">1086 &nbsp;/&nbsp; V5 &nbsp;·&nbsp; Offline simulation</div>
+ <h1>Autonomous FUEL collection</h1></div>
+ <div class="summary"><b id="result"></b>Run total</div>
+</header>
+<div class="grid">
+<section class="stage">
+ <div class="row">
+  <h2>Practice field</h2>
+  <div class="toggles">
+   <label><input id="trace" type="checkbox" checked> Driven path</label>
+   <label><input id="plan" type="checkbox" checked> A* route</label>
+   <label><input id="forecast" type="checkbox" checked> Forecasts</label>
+  </div>
+ </div>
+ <canvas id="field" role="img" aria-label="Top-down field. The front of the teal swerve robot is marked by a bright bar and arrow. The yellow ring is its target and the purple ring is its next candidate."></canvas>
+ <div class="legend">
+  <span><i class="square"></i>1086</span><span><i></i>FUEL</span>
+  <span><i class="opp"></i>Opponent</span><span><i class="line trace"></i>Driven</span>
+  <span><i class="line"></i>A* route</span><span><i class="line forecast"></i>Predicted motion</span>
+ </div>
+ <div class="timeline">
+  <div class="seek"><div id="markers"></div>
+   <input id="seek" type="range" min="0" step="1" value="0" aria-label="Replay frame">
+  </div>
+  <div class="controls">
+   <button id="play">▶ Play</button>
+   <button id="prev" aria-label="Previous event" title="Previous event">‹ Prev</button>
+   <button id="after" aria-label="Next event" title="Next event">Next ›</button>
+   <select id="rate" aria-label="Playback speed">
+    <option value=".25">¼×</option><option value=".5">½×</option><option value="1" selected>1×</option>
+    <option value="2">2×</option><option value="4">4×</option>
+   </select>
+   <output id="time"><b id="now"></b> <span id="end"></span></output>
+  </div>
+ </div>
+</section>
+<aside>
+ <div class="panel">
+  <div class="row"><h2>Robot decision</h2><span id="status"></span></div>
+  <div id="total"><span id="count"></span> <small>virtual pickups</small></div>
+  <div class="stats">
+   <div>Target<b id="target"></b></div>
+   <div>Next candidate<b id="next"></b></div>
+   <div>Weighted FUEL/s<b id="score"></b></div>
+   <div>Open exits<b id="exits"></b></div>
+   <div>Drive speed<b id="speed"></b></div>
+   <div>Turn rate<b id="turn"></b></div>
+  </div>
+ </div>
+ <div class="events"><h2>Run events</h2><div id="events"></div></div>
+</aside>
+</div>
+<details>
+ <summary><span>Reading the replay</span><span class="keyboard">Space to play or pause &nbsp;·&nbsp; ← → to step through frames</span></summary>
+ <p>The bright bar and arrow mark the front of the swerve base. Grid lines are one meter apart. Coral arrows show opponent travel direction. The squares are markers and do not estimate opponent orientation. Yellow marks the current target and purple marks the tentative follow-up. Planned routes and opponent forecasts can change as new observations arrive.</p>
+ <p>Weighted FUEL/s ranks candidate futures. Open exits reports how many of eight escape directions passed the recorded exit check. A dash means the value is unavailable. Retry means the model considered another attempt at the same target. Credited balls disappear from the overlay after measured virtual bumper contact. No physical intake was tested.</p>
+ <p>Use the scrubber or choose any run event to inspect that frame. Yellow ticks mark pickups and coral ticks mark traffic responses and holds.</p>
+</details>
+</main>
+<script>
+"use strict";
+const frames=/*FRAMES*/null;
+for (let i=1;i<frames.length;i++) if (frames[i].path===null) frames[i].path=frames[i-1].path;
+const $=id=>document.getElementById(id), text=(id,x)=>$(id).textContent=x;
+const last=frames.length-1, start=frames[0].t, span=frames[last].t-start;
+const W=16.541,H=8.0692,teal="#74efd5",gold="#ffdb62",lilac="#c0b0ff",red="#ff8975";
+const field=$("field"), c=field.getContext("2d");
+const fmt=t=>t.toFixed(2)+" s", name=id=>id>0?"#"+id:"—";
+const warning=s=>/avoid|evad|yield|traffic|brak|cross|interrupt|block|collision|guard|stop|conflict|hold|lost|unconfirmed|no progress|map changed|time gap/i.test(s);
+const events=[];
+function addEvent(i,title,kind=""){
+ const button=document.createElement("button"),time=document.createElement("time");
+ time.textContent=fmt(frames[i].t-start);
+ button.append(time,document.createElement("i"),document.createTextNode(title));
+ button.className="event "+kind;
+ button.onclick=()=>jump(i);
+ $("events").append(button);
+ const marker=document.createElement("i");
+ marker.style.left=(100*(frames[i].t-start)/(span||1))+"%";
+ marker.className=kind;
+ $("markers").append(marker);
+ events.push({i,button});
+}
+for(let i=0;i<frames.length;i++){
+ const f=frames[i],p=frames[i-1],labels=[];
+ const gained=f.count-(p?.count||0);
+ const status=f.status.replaceAll("_"," ");
+ const change=p?.status!==f.status&&(warning(status)||/recover|scan|next cluster/i.test(status));
+ if(gained>0) labels.push("+"+gained+" FUEL");
+ if(change) labels.push(status);
+ if(f.target>0&&p?.target!==f.target) labels.push("Target "+name(f.target));
+ if(i===0&&!labels.length) labels.push("Start");
+ if(i===last) labels.push("End");
+ if(labels.length) addEvent(i,labels.join(" · "),gained>0?"pickup":change&&warning(status)?"traffic":"");
+}
+text("result",frames[last].count+" pickups · "+fmt(span).replace(" ","\u00a0"));
+text("end","/ "+fmt(span));
+$("seek").max=last;
+const exited=Array.from({length:8},()=>document.createElement("i"));
+const readout=document.createElement("span");
+$("exits").append(...exited,readout);
+let current=0,active=-1,animation,playing=false,clock=0;
+function draw(){
+ const f=frames[current],scale=field.width/17.55;
+ c.setTransform(1,0,0,1,0,0);
+ c.clearRect(0,0,field.width,field.height);
+ c.setTransform(scale,0,0,-scale,(field.width-scale*W)/2,(field.height+scale*H)/2);
+ c.lineJoin=c.lineCap="round";
+ function line(points,col,lw=.03,dash=[]){
+  if(points.length<2)return;
+  c.beginPath();
+  for(const [x,y] of points)c.lineTo(x,y);
+  c.setLineDash(dash);c.strokeStyle=col;c.lineWidth=lw;c.stroke();c.setLineDash([]);
+ }
+ function circle(x,y,r,col,fill=true,lw=.03){
+  c.beginPath();c.arc(x,y,r,0,2*Math.PI);
+  if(fill){c.fillStyle=col;c.fill()}else{c.strokeStyle=col;c.lineWidth=lw;c.stroke()}
+ }
+ function label(x,y,title,col,size=.22){
+  c.save();c.translate(x,y);c.scale(1,-1);
+  c.font="600 "+size+"px ui-monospace,monospace";c.textAlign="center";c.textBaseline="middle";
+  c.fillStyle=col;c.fillText(title,0,0);c.restore();
+ }
+ c.fillStyle="#16232e";c.fillRect(0,0,W,H);
+ c.strokeStyle="#627480";c.lineWidth=.024;c.strokeRect(0,0,W,H);
+ for(let i=0;i<=16;i++){
+  if(i) line([[i,0],[i,H]],"#2a3946",.014);
+  if(i%2===0)label(i,-.24,i===16?"16 m":String(i),"#95a8b7");
+ }
+ for(let i=1;i<=8;i++){
+  line([[0,i],[W,i]],"#2a3946",.014);
+  if(i%2===0)label(-.24,i,String(i),"#95a8b7");
+ }
+ for(const [x,y,r] of f.blocks){
+  c.save();circle(x,y,r,"#3b4652");c.clip();
+  for(let j=-2*r;j<2*r;j+=Math.max(.14,r/50))line([[x+j,y-r],[x+j+2*r,y+r]],"#506171",.035);
+  c.restore();circle(x,y,r,"#81909b",false,.022);
+ }
+ if($("trace").checked){
+  c.strokeStyle="#6ea6db";c.lineWidth=.046;c.beginPath();
+  for(let i=0;i<=current;i++)c.lineTo(frames[i].x,frames[i].y);
+  c.stroke();
+ }
+ if($("plan").checked)line(f.path,teal,.05,[.16,.11]);
+ if($("forecast").checked)for(const track of f.forecasts){
+  line(track,red,.046,[.02,.116]);
+  if(track.length) circle(...track[track.length-1],.104,red,false);
+ }
+ for (const [,x,y] of f.balls){
+  circle(x,y,.098,"#1a1f21");circle(x,y,.079,gold);
+ }
+ function robot(x,y,a,col,ego){
+  c.save();c.translate(x,y);c.rotate(a);
+  if(ego)c.scale(.6858/.81,.6858/.81);
+  c.fillStyle=ego?"#114846":"#653a38";c.fillRect(-.405,-.405,.81,.81);
+  c.strokeStyle=col;c.lineWidth=.04;c.strokeRect(-.405,-.405,.81,.81);
+  if(ego){
+   line([[.38,-.37],[.38,.37]],teal,.085);
+   for(const sx of [-1,1]) for(const sy of [-1,1]){
+    c.fillStyle="#091921";c.fillRect(.268*sx-.093,.28*sy-.05,.186,.10);
+   }
+   line([[-.15,0],[.65,0]],col,.05);
+   line([[.50,-.14],[.65,0],[.50,.14]],col,.05);
+  }else{
+   line([[-.18,-.18],[.18,.18]],col,.048);
+   line([[-.18,.18],[.18,-.18]],col,.048);
+  }
+  c.restore();
+ }
+ for (const [,x,y,vx,vy] of f.robots){
+  // Opponent heading isn't observed. Keep the body axis-aligned.
+  robot(x,y,0,red,false);
+  if(Math.hypot(vx,vy)>.02){
+   const a=Math.atan2(vy,vx);c.save();c.translate(x,y);c.rotate(a);
+   line([[.32,0],[.77,0]],red,.045);line([[.65,.10],[.77,0],[.65,-.10]],red,.045);c.restore();
+  }
+ }
+ robot(f.x,f.y,f.yaw,teal,true);
+ for(const [id,col,prefix] of [[f.next,lilac,"NEXT"],[f.target,gold,"NOW"]]){
+  const ball=f.balls.find(b=>b[0]===id);
+  if(!ball||id<=0||(prefix==="NEXT"&&id===f.target))continue;
+  const [,x,y]=ball;
+  circle(x,y,.185,col,false,.034);
+  const up=(y<H-.9&&id===f.target)||y<.9?1:-1;
+  const caption=prefix+" "+name(id), width=.158*caption.length+.25;
+  const left=Math.min(W-width,Math.max(0,x-width/2)), cy=y+up*.64;
+  line([[x,y+up*.19],[x,cy]],col,.025);
+  c.fillStyle="#10171e";c.fillRect(left,cy-.19,width,.38);
+  label(left+width/2,cy,caption,col,.245);
+ }
+}
+function resize(){
+ const w=Math.round(field.clientWidth*Math.max(2,devicePixelRatio));
+ field.width=w;field.height=Math.round(w*9.06/17.55);draw();
+}
+function render(i){
+ current=i;
+ const f=frames[i];
+ $("seek").value=i;text("now",fmt(f.t-start));
+ text("target",name(f.target));text("next",f.next>0&&f.next===f.target?"Retry":name(f.next));text("count",f.count);
+ text("speed",Math.hypot(f.vx,f.vy).toFixed(2)+" m/s");text("turn",(f.omega*180/Math.PI).toFixed(1)+"°/s");
+ text("score",f.target>0?f.score.toFixed(3):"—");text("status",f.status.replaceAll("_"," "));
+ $("status").classList.toggle("warn",warning(f.status));
+ readout.textContent=f.exits<0?"—":f.exits+"/8";
+ exited.forEach((bar,j)=>bar.classList.toggle("off",j>=f.exits));
+ let k=0;
+ while(k+1<events.length&&events[k+1].i<=i)k++;
+ if(k!==active){
+  if(active>=0)events[active].button.classList.remove("active");
+  active=k;const b=events[k].button,box=$("events");
+  b.classList.add("active");
+  if(b.offsetTop<box.scrollTop||b.offsetTop+b.offsetHeight>box.scrollTop+box.clientHeight)
+    box.scrollTop=b.offsetTop-box.clientHeight/3;
+ }
+ draw();
+}
+function stop(){
+ playing=false;cancelAnimationFrame(animation);
+ text("play",current===last?"↻ Replay":"▶ Play");
+}
+function jump(i){
+ clock=frames[i].t-start;render(i);stop();
+}
+function play(){
+ if(playing){stop();return}
+ if(current===last)jump(0);
+ playing=true;text("play","Ⅱ Pause");
+ let previous=performance.now();
+ function tick(time){
+  clock+=Math.max(0,time-previous)*Number($("rate").value)/1000;
+  previous=time;
+  let i=current;
+  while(i<last&&frames[i+1].t-start<=clock)i++;
+  if(i!==current)render(i);
+  if(current===last) stop(); else animation=requestAnimationFrame(tick);
+ }
+ animation=requestAnimationFrame(tick);
+}
+$("prev").onclick=()=>jump(events.filter(e=>e.i<current).pop()?.i??0);
+$("after").onclick=()=>jump(events.find(e=>e.i>current)?.i??last);
+$("play").onclick=play;
+$("seek").oninput=e=>jump(+e.target.value);
+for (const id of ["trace","plan","forecast"]) $(id).onchange=draw;
+document.addEventListener("keydown",e=>{
+ if(e.target.matches?.("button,select,summary,input")||e.altKey||e.metaKey||e.ctrlKey)return;
+ if(e.code==="Space"){e.preventDefault();play()}
+ if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+  e.preventDefault();jump(Math.max(0,Math.min(last,current+(e.key==="ArrowLeft"?-1:1))));
+ }
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stop()});
+window.onresize=resize;
+const first=frames.findIndex(f=>f.target>0&&f.path.length>0);
+jump(first<0?0:first);resize();
+</script>
+</html>

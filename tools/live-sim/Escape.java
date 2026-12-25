@@ -21,8 +21,8 @@ final class Escape {
     // Sample a physically reachable coast to rest and eight possible paths out.
     // Use relative swept distance on each interval so crossing between samples counts.
     static boolean open(Traffic tracks,Vec2 a,Vec2 b,double t0,double t1){
-        for(int i=0;i<2;i++)
-            if(Traffic.segmentDistance(a.subtract(tracks.at(i,t0)),b.subtract(tracks.at(i,t1)))<Traffic.RESERVE)
+        for(int i=0;i<tracks.size();i++)
+            if(Traffic.segmentDistance(a.subtract(tracks.at(i,t0)),b.subtract(tracks.at(i,t1)))<Traffic.RESERVE+tracks.padding(i))
                 return false;
         return true;
     }
@@ -57,7 +57,7 @@ final class Escape {
             if(!safe)continue;
             valid++;
             double room=Double.POSITIVE_INFINITY;
-            for(int i=0;i<2;i++)room=Math.min(room,s.traffic.at(i,when+stop+.6).subtract(exit).norm());
+            for(int i=0;i<s.traffic.size();i++)room=Math.min(room,s.traffic.at(i,when+stop+.6).subtract(exit).norm());
             if(room>space){space=room;best=exit;}
         }
         double lead=when-s.elapsed;
@@ -79,7 +79,7 @@ final class Escape {
             var m=leg.route().sample(Math.max(0,dt-leg.forecast().delay));
             var p=point(m.x(),m.y());
             double when=s.elapsed+dt, gap=100;
-            for(int i=0;i<2;i++)gap=Math.min(gap,p.subtract(s.traffic.at(i,when)).norm()-Traffic.CONTACT);
+            for(int i=0;i<s.traffic.size();i++)gap=Math.min(gap,p.subtract(s.traffic.at(i,when)).norm()-Traffic.CONTACT-s.traffic.padding(i));
             if(gap>1.6&&j!=n)continue;
             var c=probe(s,map,p,point(m.vxMps(),m.vyMps()),when,gap);
             if(c.veto){rejected++;return c;}
@@ -107,9 +107,10 @@ final class Escape {
                 n=delta.scale(1/nearest);
             }
         }
-        if(nearest>pad-Pickup.STANDOFF+.075)return false;
-        double r=Math.max(.505,pad-nearest);
-        double side=Math.sqrt(Math.max(0,r*r-.564*.564));
+        if(nearest>pad-s.standoff()+.075)return false;
+        double r=Math.max(s.standoff()+.015,pad-nearest);
+        double reach=s.standoff()+.074;
+        double side=Math.sqrt(Math.max(0,r*r-reach*reach));
         if(side>=Roller.WIDTH-.004)return false;
         var goal=b.subtract(n.scale(r));
         if(!Stress.canResumeAt(s,goal)||!FuelPlanner.visible(goal,target,map))return false;

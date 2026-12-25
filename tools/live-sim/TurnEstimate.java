@@ -5,6 +5,7 @@ import static frc.robot.kitbot.LiveSim.point;
 
 /** React to direction changes in delivered fixes. No access to the traffic generator. */
 final class TurnEstimate extends Roaming.Estimate {
+    @Override boolean turnAware(){return true;}
     private final Vec2[] trend={Roller.ZERO,Roller.ZERO};
     private final Vec2[] raw=new Vec2[2];
     @Override void accept(int i,Vec2 z,double time){

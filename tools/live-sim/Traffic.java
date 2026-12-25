@@ -20,8 +20,10 @@ class Traffic {
             rate[i] = .78 + random.nextDouble()*.38;
         }
     }
+    boolean turnAware(){return false;}
     boolean lanes(){return true;}
     int size(){return enabled ? 2 : 0;}
+    double padding(int i){return 0;}
     Vec2 at(int i,double time){
         return new Vec2(LANES[i],LiveSim.H/2 + 2.94*Math.sin(phase[i]+rate[i]*time));
     }
@@ -44,7 +46,7 @@ class Traffic {
     double clearance(Vec2 from,Vec2 to,double now){
         double min=Double.POSITIVE_INFINITY;
         for(int i=0;i<size();i++)
-            min=Math.min(min,segmentDistance(from.subtract(at(i,now)),to.subtract(at(i,now+LiveSim.DT)))-CONTACT);
+            min=Math.min(min,segmentDistance(from.subtract(at(i,now)),to.subtract(at(i,now+LiveSim.DT)))-CONTACT-padding(i));
         return min;
     }
     record Slot(double delay, Vec2 conflict) {}
@@ -64,12 +66,12 @@ class Traffic {
             for(int j=0;j<size();j++){
                 // A waiting robot still occupies the start of its path.
                 for(int m=0;m<2 && k>0;m++)
-                    if(samples[0].subtract(at(j,now+delay-.05*m)).norm()<RESERVE)
+                    if(samples[0].subtract(at(j,now+delay-.05*m)).norm()<RESERVE+padding(j))
                         return new Slot(Double.POSITIVE_INFINITY,conflict);
                 for(int i=0;i<=n;i++){
                     if(lanes()&&Math.abs(samples[i].x()-LANES[j])>RESERVE)continue;
                     var other=at(j,now+delay+i*.04);
-                    if(samples[i].subtract(other).norm()<RESERVE){
+                    if(samples[i].subtract(other).norm()<RESERVE+padding(j)){
                         if(conflict==null)conflict=other;
                         continue outer;
                     }

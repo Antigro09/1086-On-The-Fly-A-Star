@@ -14,14 +14,14 @@ final class Evasion {
     private double gap(LiveSim s,Vec2 pos,double dt){
         var estimate=(Roaming.Estimate)s.traffic;
         double min=100;
-        for(int i=0;i<2;i++){
+        for(int i=0;i<estimate.size();i++){
             double margin=s.escape!=null&&s.escape.selective?Escape.reserve(estimate,i,s.elapsed,dt,pos):adaptive?estimate.margin(i,s.elapsed+dt):.13;
-            min=Math.min(min,pos.subtract(estimate.at(i,s.elapsed+dt)).norm()-Traffic.CONTACT-margin);
+            min=Math.min(min,pos.subtract(estimate.at(i,s.elapsed+dt)).norm()-Traffic.CONTACT-estimate.padding(i)-margin);
         }
         return min;
     }
     void monitor(LiveSim s){
-        boolean flexible=s.traffic instanceof TurnEstimate;
+        boolean flexible=s.traffic.turnAware();
         boolean escaping=steering!=null;
         steering=null;
         if(s.stress.recovering()){
@@ -49,7 +49,7 @@ final class Evasion {
             var track=s.stress.sensor.memory.get(s.chosen);
             if(track!=null && s.stress.sensor.age(s.chosen,s.elapsed)<.18){
                 var end=s.route.sample(s.route.duration());
-                var aim=s.goal.add(FuelPlanner.unit(end.headingRadians()).scale(Pickup.STANDOFF));
+                var aim=s.goal.add(FuelPlanner.unit(end.headingRadians()).scale(s.standoff()));
                 moved=track.at(s.elapsed+s.route.duration()-s.t).subtract(aim).norm()>.37;
             }
         }

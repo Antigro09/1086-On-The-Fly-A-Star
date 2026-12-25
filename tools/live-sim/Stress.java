@@ -13,6 +13,15 @@ final class Stress {
     int brakes,rechecks,recoveries,retreatTick;
     private Vec2 retreat;
     private static final int STEPS=24;
+    // No hidden traffic, randomized scene or simulated sensor history.
+    Stress(LiveSim s,Roaming.Estimate measured){
+        reactive=free=true;
+        truth=null;
+        sensor=new Observations(measured);
+        s.traffic=measured;
+        avoid=new Evasion();
+        avoid.adaptive=true;
+    }
     Stress(LiveSim s,boolean reactive){
         this(s,reactive,false,false);
     }
@@ -30,7 +39,7 @@ final class Stress {
         s.traffic=sensor.robots;
     }
     boolean stale(double now){
-        for(int i=0;i<2;i++)if(sensor.robots.age(i,now)>.40)return true;
+        for(int i=0;i<sensor.robots.size();i++)if(sensor.robots.age(i,now)>.40)return true;
         return false;
     }
     static void metrics(LiveSim s,String prefix,ObjDoubleConsumer<String> out){
@@ -98,10 +107,10 @@ final class Stress {
             Vec2 delta=FuelPlanner.unit(k*Math.PI/8).scale(walls?.15:.09);
             Vec2 end=s.pose().position().add(delta);
             if(!canResume(s,end))continue;
-            double clearance=Double.POSITIVE_INFINITY;
+            double clearance=100;
             if(free){
-                for(int j=0;j<2;j++)for(double t=0;t<=.5;t+=.05)
-                    clearance=Math.min(clearance,s.traffic.at(j,s.elapsed+t).subtract(end).norm());
+                for(int j=0;j<s.traffic.size();j++)for(double t=0;t<=.5;t+=.05)
+                    clearance=Math.min(clearance,s.traffic.at(j,s.elapsed+t).subtract(end).norm()-s.traffic.padding(j));
             }else for(double lane:Traffic.LANES){
                 clearance=Math.min(clearance,Math.abs(end.x()-lane));
                 clearance=Math.min(clearance,Math.abs(s.x-lane));
